@@ -278,3 +278,138 @@ class RetrievalService:
             return safe_refusal_message, True, []
 
         return clean_answer, False, validated
+
+    async def retrieve_for_quiz(
+        self,
+        *,
+        user_id: uuid.UUID,
+        difficulty: str,
+        requested_count: int,
+        selected_docs: list[Document],
+    ) -> list[RetrievedSource]:
+        """Retrieve balanced, ownership-verified PDF chunks across selected docs for quizzes."""
+        if not selected_docs:
+            return []
+
+        docs_by_id = {doc.id: doc for doc in selected_docs}
+        allowed_doc_ids = list(docs_by_id.keys())
+        titles_summary = ", ".join(doc.title for doc in selected_docs)[:300]
+        synthetic_query = (
+            f"Key concepts, definitions, mechanisms, and applications ({difficulty} level) "
+            f"across: {titles_summary}"
+        )
+
+        target_chunks = min(20, max(len(selected_docs) * 2, requested_count + 2))
+        query_vector = await self.embeddings.embed_query(synthetic_query)
+        raw_hits: list[VectorSearchHit] = await self.vectors.search(
+            self.settings.qdrant_collection_name,
+            query_vector=query_vector,
+            user_id=user_id,
+            document_ids=allowed_doc_ids,
+            limit=max(target_chunks * 2, len(selected_docs) * 6),
+        )
+
+        filtered_hits = [hit for hit in raw_hits if hit.document_id in docs_by_id]
+        if not filtered_hits:
+            return []
+
+        point_ids = [hit.point_id for hit in filtered_hits]
+        stmt = (
+            select(DocumentChunk, Document)
+            .join(Document, DocumentChunk.document_id == Document.id)
+            .where(
+                DocumentChunk.id.in_(point_ids),
+                Document.id.in_(allowed_doc_ids),
+                Document.user_id == user_id,
+                Document.deleted_at.is_(None),
+                Document.status == "ready",
+            )
+        )
+        rows = self.db.execute(stmt).all()
+        chunks_by_id: dict[uuid.UUID, tuple[DocumentChunk, Document]] = {
+            chunk.id: (chunk, doc) for chunk, doc in rows
+        }
+
+        verified_by_doc: dict[uuid.UUID, list[tuple[VectorSearchHit, DocumentChunk, Document]]] = {
+            doc_id: [] for doc_id in allowed_doc_ids
+        }
+        seen_chunk_ids: set[uuid.UUID] = set()
+        for hit in filtered_hits:
+            if hit.point_id in seen_chunk_ids:
+                continue
+            pair = chunks_by_id.get(hit.point_id)
+            if pair is None:
+                continue
+            chunk, doc = pair
+            if (
+                chunk.document_id != hit.document_id
+                or chunk.page_number != hit.page_number
+                or chunk.chunk_index != hit.chunk_index
+            ):
+                continue
+            seen_chunk_ids.add(chunk.id)
+            verified_by_doc[doc.id].append((hit, chunk, doc))
+
+        # Supplement from PostgreSQL source chunks if vector search omitted a selected doc
+        for doc in selected_docs:
+            if verified_by_doc[doc.id]:
+                continue
+            pg_stmt = (
+                select(DocumentChunk)
+                .where(DocumentChunk.document_id == doc.id)
+                .order_by(DocumentChunk.page_number.asc(), DocumentChunk.chunk_index.asc())
+                .limit(4)
+            )
+            for pg_chunk in self.db.scalars(pg_stmt).all():
+                if pg_chunk.id in seen_chunk_ids:
+                    continue
+                seen_chunk_ids.add(pg_chunk.id)
+                synthetic_hit = VectorSearchHit(
+                    point_id=pg_chunk.id,
+                    document_id=doc.id,
+                    page_number=pg_chunk.page_number,
+                    chunk_index=pg_chunk.chunk_index,
+                    score=0.0,
+                )
+                verified_by_doc[doc.id].append((synthetic_hit, pg_chunk, doc))
+
+        # Round-robin interleave across selected PDFs so every selected PDF gets fair coverage
+        ordered: list[tuple[VectorSearchHit, DocumentChunk, Document]] = []
+        round_idx = 0
+        while len(ordered) < target_chunks:
+            added_this_round = False
+            for doc_id in allowed_doc_ids:
+                bucket = verified_by_doc[doc_id]
+                if round_idx < len(bucket):
+                    ordered.append(bucket[round_idx])
+                    added_this_round = True
+                    if len(ordered) >= target_chunks:
+                        break
+            if not added_this_round:
+                break
+            round_idx += 1
+
+        sources: list[RetrievedSource] = []
+        total_chars = 0
+        max_ctx = self.settings.rag_max_context_chars
+        for idx, (hit, chunk, doc) in enumerate(ordered, start=1):
+            clean_content = sanitize_untrusted_text(chunk.content)
+            if not clean_content:
+                continue
+            if total_chars > 0 and total_chars + len(clean_content) > max_ctx:
+                break
+            bounded_content = clean_content[:max_ctx]
+            total_chars += len(bounded_content)
+            sources.append(
+                RetrievedSource(
+                    label=f"S{idx}",
+                    chunk_id=chunk.id,
+                    document_id=doc.id,
+                    document_title=doc.title,
+                    page_number=chunk.page_number,
+                    chunk_index=chunk.chunk_index,
+                    content=bounded_content,
+                    score=hit.score,
+                )
+            )
+        return sources

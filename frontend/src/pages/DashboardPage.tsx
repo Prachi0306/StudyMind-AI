@@ -22,6 +22,7 @@ import { LoadingState } from '@/components/ui/LoadingState';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { useConversationsQuery } from '@/lib/api/conversations';
 import { useDocumentsQuery } from '@/lib/api/documents';
+import { useQuizzesQuery } from '@/lib/api/quizzes';
 import { useSystemStatus } from '@/lib/api/system';
 import { useAuth } from '@/lib/auth/useAuth';
 import { formatBytes } from '@/lib/format';
@@ -31,6 +32,7 @@ export function DashboardPage() {
   const { data, isLoading, isError, error, refetch, isWakingUp } = useSystemStatus();
   const docsQuery = useDocumentsQuery({ limit: 3 });
   const conversationsQuery = useConversationsQuery({ limit: 3 });
+  const quizzesQuery = useQuizzesQuery({ limit: 3 });
 
   const maxSizeLabel = data ? formatBytes(data.limits.max_upload_bytes) : '10 MB';
   const maxPages = data?.limits.max_pdf_pages ?? 100;
@@ -112,12 +114,14 @@ export function DashboardPage() {
 
         <Card>
           <CardHeader className="pb-2">
-            <CardDescription>Completed Quizzes</CardDescription>
-            <CardTitle className="text-2xl tabular-nums">0</CardTitle>
+            <CardDescription>Generated Quizzes</CardDescription>
+            <CardTitle className="text-2xl tabular-nums">
+              {quizzesQuery.data?.total ?? 0}
+            </CardTitle>
           </CardHeader>
           <CardContent>
             <p className="text-xs text-ink-muted">
-              Easy, Medium &amp; Hard MCQ quizzes activate in Milestone 8.
+              Easy, Medium &amp; Hard grounded MCQ quizzes active.
             </p>
           </CardContent>
         </Card>
@@ -252,18 +256,50 @@ export function DashboardPage() {
             </Link>
           </CardHeader>
           <CardContent>
-            <EmptyState
-              icon={<BookOpenCheck className="h-5 w-5" aria-hidden="true" />}
-              title="No quizzes generated yet"
-              description="Generate Easy, Medium, or Hard MCQ quizzes across selected documents and review explanations with page citations."
-              action={
-                <Link to="/quizzes/new">
-                  <Button variant="outline" size="sm">
-                    Preview Quiz Builder
-                  </Button>
-                </Link>
-              }
-            />
+            {quizzesQuery.data?.items && quizzesQuery.data.items.length > 0 ? (
+              <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200">
+                {quizzesQuery.data.items.map((quiz) => (
+                  <li
+                    key={quiz.id}
+                    className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm"
+                  >
+                    <Link
+                      to={`/quizzes/${quiz.id}`}
+                      className="truncate font-medium text-ink hover:text-brand-600"
+                    >
+                      {quiz.title}
+                    </Link>
+                    <Badge
+                      variant={
+                        quiz.status === 'ready'
+                          ? 'success'
+                          : quiz.status === 'generating'
+                            ? 'warning'
+                            : 'danger'
+                      }
+                    >
+                      {quiz.difficulty} ·{' '}
+                      {quiz.latest_score_percentage !== null
+                        ? `${quiz.latest_score_percentage}%`
+                        : quiz.status}
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <EmptyState
+                icon={<BookOpenCheck className="h-5 w-5" aria-hidden="true" />}
+                title="No quizzes generated yet"
+                description="Generate Easy, Medium, or Hard MCQ quizzes across selected documents and review explanations with page citations."
+                action={
+                  <Link to="/quizzes/new">
+                    <Button variant="outline" size="sm">
+                      Open Quiz Builder
+                    </Button>
+                  </Link>
+                }
+              />
+            )}
           </CardContent>
         </Card>
 
@@ -295,7 +331,7 @@ export function DashboardPage() {
               </li>
               <li className="flex items-center justify-between">
                 <span>MCQ Quiz engine</span>
-                <Badge variant="neutral">M5</Badge>
+                <Badge variant="success">Active</Badge>
               </li>
             </ul>
           </CardContent>

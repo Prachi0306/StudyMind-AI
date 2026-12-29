@@ -22,8 +22,8 @@ class Settings(BaseSettings):
 
     # Application
     app_name: str = "StudyMind AI"
-    app_version: str = "0.4.0"
-    milestone: str = "M4 Chat over PDFs (RAG)"
+    app_version: str = "0.5.0"
+    milestone: str = "M5 Quiz Generation & Scoring"
     environment: Literal["development", "test", "staging", "production"] = "development"
     debug: bool = False
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
@@ -117,6 +117,12 @@ class Settings(BaseSettings):
     rag_max_citations: int = Field(default=5, ge=1, le=10)
     chat_rate_limit_max_attempts: int = Field(default=30, ge=1, le=500)
     chat_rate_limit_window_seconds: int = Field(default=60, ge=10, le=3600)
+
+    # Quiz Generation Controls (M5)
+    quiz_rate_limit_max_attempts: int = Field(default=15, ge=1, le=200)
+    quiz_rate_limit_window_seconds: int = Field(default=60, ge=10, le=3600)
+    quiz_generation_max_output_tokens: int = Field(default=2400, ge=500, le=8192)
+    quiz_batch_size: int = Field(default=10, ge=1, le=15)
 
     @field_validator("cors_origins", mode="before")
     @classmethod

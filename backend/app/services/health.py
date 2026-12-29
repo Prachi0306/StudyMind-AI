@@ -53,7 +53,7 @@ def get_system_status(settings: Settings, db: Session) -> SystemStatusResponse:
             auth_enabled=True,
             documents_enabled=True,
             chat_enabled=True,
-            quizzes_enabled=False,
+            quizzes_enabled=True,
             ai_enabled=settings.ai_enabled,
         ),
     )

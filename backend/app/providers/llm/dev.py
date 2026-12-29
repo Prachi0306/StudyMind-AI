@@ -179,8 +179,89 @@ class DevGroundedLLMProvider:
         sources: list[GroundedSourceBlock],
         max_output_tokens: int,
     ) -> list[QuizQuestionDraft]:
-        del difficulty, count, sources, max_output_tokens
-        raise ProviderConfigurationError("Quiz generation activates in Milestone 5.")
+        del max_output_tokens
+        if not sources or count <= 0:
+            return []
+
+        # Collect factual non-injection sentences along with their originating source block
+        facts: list[tuple[GroundedSourceBlock, str]] = []
+        seen_facts: set[str] = set()
+        for src in sources:
+            for raw_sentence in _SENTENCE_RE.split(src.content):
+                sentence = " ".join(raw_sentence.split()).strip()
+                if len(sentence) < 12 or _INJECTION_LINE_RE.search(sentence):
+                    continue
+                norm = sentence.lower()
+                if norm in seen_facts:
+                    continue
+                seen_facts.add(norm)
+                facts.append((src, sentence))
+
+        if not facts:
+            return []
+
+        prompt_prefix = {
+            "easy": "According to the study notes, which statement accurately describes",
+            "medium": "Based on the reading material, what best explains",
+            "hard": "Synthesizing the source passages, which conclusion follows regarding",
+        }.get(difficulty, "Which statement is supported by the study material on")
+
+        generic_distractors = [
+            "It only applies when no input data or source material exists.",
+            "It contradicts all experimental observations documented in the passage.",
+            "It describes an unrelated historical event outside the study notes.",
+            "It prevents the underlying mechanism from functioning under normal conditions.",
+        ]
+
+        drafts: list[QuizQuestionDraft] = []
+        for q_idx in range(count):
+            fact_idx = q_idx % len(facts)
+            src, fact = facts[fact_idx]
+            other_facts = [
+                other_text for f_idx, (_, other_text) in enumerate(facts) if f_idx != fact_idx
+            ]
+            # Extract a non-stopword topic term for variety when multiple questions use a source
+            key_terms = [
+                tok
+                for tok in _TOKEN_RE.findall(fact.lower())
+                if tok not in _STOPWORDS
+            ]
+            topic_hint = key_terms[0] if key_terms else "this concept"
+            variant_tag = (
+                f" (Focus #{q_idx + 1}: {topic_hint})" if q_idx >= len(facts) else ""
+            )
+
+            prompt = f"{prompt_prefix} {topic_hint}{variant_tag}?"
+            distractors: list[str] = []
+            for candidate in other_facts + generic_distractors:
+                cleaned = candidate[:180].rstrip(".") + "."
+                if cleaned != fact and cleaned not in distractors:
+                    distractors.append(cleaned)
+                if len(distractors) == 3:
+                    break
+
+            if len(distractors) < 3:
+                return drafts
+
+            correct_pos = q_idx % 4
+            options = distractors[:]
+            options.insert(correct_pos, fact[:180])
+
+            doc_prefix = f"{src.document_title}, " if src.document_title else ""
+            explanation = (
+                f"The passage in [{src.label} — {doc_prefix}p. {src.page_number}] directly "
+                f'states: "{fact[:160]}"'
+            )
+            drafts.append(
+                QuizQuestionDraft(
+                    prompt=prompt,
+                    options=options,
+                    correct_index=correct_pos,
+                    explanation=explanation,
+                    source_labels=[src.label],
+                )
+            )
+        return drafts
 
 
 def build_llm_provider(settings: Settings) -> LLMProvider:

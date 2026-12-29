@@ -11,6 +11,7 @@ import { DocumentsPage } from '@/pages/DocumentsPage';
 import { HistoryPage } from '@/pages/HistoryPage';
 import { LoginPage } from '@/pages/LoginPage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
+import { QuizAttemptPage } from '@/pages/QuizAttemptPage';
 import { QuizCenterPage } from '@/pages/QuizCenterPage';
 import { SettingsPage } from '@/pages/SettingsPage';
 import { SignupPage } from '@/pages/SignupPage';
@@ -34,6 +35,7 @@ export function AppRoutes() {
           <Route path="/quizzes" element={<QuizCenterPage />} />
           <Route path="/quizzes/new" element={<QuizCenterPage />} />
           <Route path="/quizzes/:id" element={<QuizCenterPage />} />
+          <Route path="/attempts/:id" element={<QuizAttemptPage />} />
           <Route path="/history" element={<HistoryPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<NotFoundPage />} />

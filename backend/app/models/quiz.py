@@ -9,6 +9,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     Integer,
     String,
     Text,
@@ -27,6 +28,7 @@ class Quiz(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __table_args__ = (
         UniqueConstraint("id", "user_id", name="uq_quizzes_id_user_id"),
         UniqueConstraint("user_id", "client_request_id", name="uq_quizzes_user_client_req"),
+        Index("ix_quizzes_user_created", "user_id", "created_at"),
     )
 
     user_id: Mapped[uuid.UUID] = mapped_column(
@@ -136,15 +138,20 @@ class QuizAttempt(Base, UUIDPrimaryKeyMixin):
             "client_request_id",
             name="uq_quiz_attempts_client_req",
         ),
+        Index("ix_quiz_attempts_quiz_user_submitted", "quiz_id", "user_id", "submitted_at"),
     )
 
     quiz_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False, index=True)
     user_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False, index=True)
-    score: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="in_progress")
+    score: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     total: Mapped[int] = mapped_column(Integer, nullable=False)
     client_request_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    submitted_at: Mapped[datetime] = mapped_column(
+    started_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    submitted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
 
 

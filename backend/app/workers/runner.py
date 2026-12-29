@@ -11,12 +11,15 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.providers.embeddings.base import EmbeddingProvider
 from app.providers.embeddings.dev import build_embedding_provider
+from app.providers.llm.base import LLMProvider
+from app.providers.llm.dev import build_llm_provider
 from app.providers.storage.base import StorageProvider
 from app.providers.storage.dev import build_storage_provider
 from app.providers.vectors.base import VectorStoreProvider
 from app.providers.vectors.dev import build_vector_provider
 from app.repositories.job import JobRepository
 from app.services.ingestion import IngestionService
+from app.services.quizzes import QuizService
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +44,7 @@ class BackgroundJobWorker:
         storage_factory: Callable[[], StorageProvider] | None = None,
         vector_factory: Callable[[], VectorStoreProvider] | None = None,
         embedding_factory: Callable[[], EmbeddingProvider] | None = None,
+        llm_factory: Callable[[], LLMProvider] | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._settings = settings
@@ -49,6 +53,7 @@ class BackgroundJobWorker:
         self._embedding_factory = embedding_factory or (
             lambda: build_embedding_provider(settings)
         )
+        self._llm_factory = llm_factory or (lambda: build_llm_provider(settings))
         self._wake_event = asyncio.Event()
         self._stop_event = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
@@ -96,6 +101,15 @@ class BackgroundJobWorker:
                 await service.process_ingest_job(job)
             elif job.type == "cleanup":
                 await service.process_cleanup_job(job)
+            elif job.type == "quiz":
+                quiz_service = QuizService(
+                    db=db,
+                    settings=self._settings,
+                    vectors=self._vector_factory(),
+                    embeddings=self._embedding_factory(),
+                    llm=self._llm_factory(),
+                )
+                await quiz_service.process_quiz_job(job)
             else:
                 logger.warning("Unknown job type encountered", extra={"job_type": job.type})
                 if job.lease_token is not None:

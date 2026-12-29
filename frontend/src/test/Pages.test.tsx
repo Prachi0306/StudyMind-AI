@@ -18,8 +18,8 @@ const MOCK_USER: AuthUser = {
 
 const MOCK_STATUS: SystemStatus = {
   service: 'StudyMind AI',
-  version: '0.4.0',
-  milestone: 'M4 Chat over PDFs (RAG)',
+  version: '0.5.0',
+  milestone: 'M5 Quiz Generation & Scoring',
   environment: 'test',
   database: 'ok',
   limits: {
@@ -36,7 +36,7 @@ const MOCK_STATUS: SystemStatus = {
     auth_enabled: true,
     documents_enabled: true,
     chat_enabled: true,
-    quizzes_enabled: false,
+    quizzes_enabled: true,
     ai_enabled: true,
   },
 };
@@ -58,6 +58,12 @@ function renderRoute(route: string) {
       );
     }
     if (url.includes('/v1/conversations')) {
+      return new Response(
+        JSON.stringify({ items: [], total: 0, limit: 30, offset: 0 }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }
+    if (url.includes('/v1/quizzes')) {
       return new Response(
         JSON.stringify({ items: [], total: 0, limit: 30, offset: 0 }),
         { status: 200, headers: { 'content-type': 'application/json' } }
@@ -129,14 +135,14 @@ describe('Page behaviors and honest M1-M3 boundaries', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('QuizCenterPage switches Easy/Medium/Hard selection and enforces M8 gate', async () => {
+  it('QuizCenterPage switches Easy/Medium/Hard selection and keeps Generate disabled with 0 docs', async () => {
     const user = userEvent.setup();
     renderRoute('/quizzes');
 
     const hardRadio = await screen.findByRole('radio', { name: /Hard/i });
     await user.click(hardRadio);
     expect(hardRadio).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getByRole('button', { name: 'Generate Quiz (M8)' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Generate Quiz' })).toBeDisabled();
   });
 
   it('SettingsPage displays live server limits, account session info, and refreshes status', async () => {

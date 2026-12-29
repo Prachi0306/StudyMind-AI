@@ -60,7 +60,7 @@ export function Sidebar({ milestoneLabel }: SidebarProps) {
           </p>
           <p className="mt-1 text-xs font-semibold text-ink">{milestoneLabel}</p>
           <p className="mt-0.5 text-[11px] leading-relaxed text-ink-secondary">
-            Auth, PDF ingestion, and grounded RAG chat active. Quizzes follow in M5.
+            Auth, PDF ingestion, grounded RAG chat, and MCQ quizzes are active.
           </p>
         </div>
       </div>

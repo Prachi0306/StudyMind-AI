@@ -370,6 +370,17 @@ class ConversationRepository(BaseRepository):
         )
         self.db.commit()
 
+    def release_usage_reservation_by_reference(
+        self, *, kind: str, reference_id: uuid.UUID
+    ) -> None:
+        """Release reserved quota linked to a failed durable job reference."""
+        self.db.execute(
+            delete(UsageEvent)
+            .where(UsageEvent.kind == kind, UsageEvent.reference_id == reference_id)
+            .execution_options(synchronize_session=False)
+        )
+        self.db.flush()
+
     def attach_usage_reference(
         self, *, event_id: uuid.UUID, reference_id: uuid.UUID
     ) -> None:
