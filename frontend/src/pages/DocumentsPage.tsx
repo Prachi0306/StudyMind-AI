@@ -1,12 +1,15 @@
 import {
   AlertTriangle,
   CheckCircle2,
-  Clock,
   FileText,
   FileUp,
+  Loader2,
+  Pencil,
+  RefreshCw,
   Search,
+  Trash2,
 } from 'lucide-react';
-import { useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import {
@@ -16,87 +19,135 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/Card';
+import { Dialog } from '@/components/ui/Dialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { Input } from '@/components/ui/Input';
+import { Label } from '@/components/ui/Label';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { useToast } from '@/components/ui/useToast';
+import { ApiClientError } from '@/lib/api/client';
+import {
+  useDeleteDocumentMutation,
+  useDocumentsQuery,
+  useRenameDocumentMutation,
+  useRetryDocumentMutation,
+  useUploadDocumentMutation,
+} from '@/lib/api/documents';
 import { useSystemStatus } from '@/lib/api/system';
+import type { DocumentItem, DocumentStatus } from '@/lib/api/types';
 import { cn } from '@/lib/cn';
 import { formatBytes } from '@/lib/format';
 
-type StatusFilter = 'all' | 'ready' | 'processing' | 'failed';
+type StatusFilter = 'all' | DocumentStatus;
+
+function renderStatusBadge(status: DocumentStatus) {
+  if (status === 'ready') {
+    return (
+      <Badge variant="success">
+        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+        Ready
+      </Badge>
+    );
+  }
+  if (status === 'processing') {
+    return (
+      <Badge variant="warning">
+        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+        Processing
+      </Badge>
+    );
+  }
+  return (
+    <Badge variant="danger">
+      <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+      Failed
+    </Badge>
+  );
+}
 
 export function DocumentsPage() {
-  const { data, isLoading, isError, error, refetch, isWakingUp } = useSystemStatus();
+  const { data: systemData } = useSystemStatus();
   const { pushToast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [isDragging, setIsDragging] = useState(false);
-  const [selectedNotice, setSelectedNotice] = useState<{
-    filename: string;
-    size: number;
-    valid: boolean;
-    reason: string;
-  } | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
-  const maxUploadBytes = data?.limits.max_upload_bytes ?? 10 * 1024 * 1024;
-  const maxPages = data?.limits.max_pdf_pages ?? 100;
+  const [renamingDoc, setRenamingDoc] = useState<DocumentItem | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [deletingDoc, setDeletingDoc] = useState<DocumentItem | null>(null);
 
-  const inspectSelectedFile = (file: File) => {
+  const docsQuery = useDocumentsQuery({
+    status: statusFilter,
+    q: searchQuery,
+  });
+  const uploadMutation = useUploadDocumentMutation();
+  const renameMutation = useRenameDocumentMutation();
+  const retryMutation = useRetryDocumentMutation();
+  const deleteMutation = useDeleteDocumentMutation();
+
+  const maxUploadBytes = systemData?.limits.max_upload_bytes ?? 10 * 1024 * 1024;
+  const maxPages = systemData?.limits.max_pdf_pages ?? 100;
+  const maxDocsPerUser = systemData?.limits.max_documents_per_user ?? 10;
+
+  const handleUploadFile = async (file: File) => {
+    setUploadError(null);
     const isPdf =
       file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
     if (!isPdf) {
-      setSelectedNotice({
-        filename: file.name,
-        size: file.size,
-        valid: false,
-        reason: 'Only PDF files are accepted by StudyMind AI.',
-      });
-      pushToast({
-        title: 'Unsupported file type',
-        description: 'Select a text-based PDF document.',
-        tone: 'error',
-      });
+      const msg = 'Only PDF files are accepted by StudyMind AI.';
+      setUploadError(msg);
+      pushToast({ title: 'Invalid file type', description: msg, tone: 'error' });
+      return;
+    }
+
+    if (file.size === 0) {
+      const msg = 'Selected PDF file is empty.';
+      setUploadError(msg);
+      pushToast({ title: 'Empty file', description: msg, tone: 'error' });
       return;
     }
 
     if (file.size > maxUploadBytes) {
-      setSelectedNotice({
-        filename: file.name,
-        size: file.size,
-        valid: false,
-        reason: `File exceeds the ${formatBytes(maxUploadBytes)} upload limit.`,
-      });
-      pushToast({
-        title: 'File too large',
-        description: `Maximum permitted size is ${formatBytes(maxUploadBytes)}.`,
-        tone: 'error',
-      });
+      const msg = `File exceeds the ${formatBytes(maxUploadBytes)} upload limit.`;
+      setUploadError(msg);
+      pushToast({ title: 'File too large', description: msg, tone: 'error' });
       return;
     }
 
-    setSelectedNotice({
-      filename: file.name,
-      size: file.size,
-      valid: true,
-      reason:
-        'Client-side validation passed. Server upload & durable PDF ingestion activate in Milestone 3 (no file was uploaded).',
-    });
-    pushToast({
-      title: 'Upload activates in Milestone 3',
-      description: `${file.name} was validated locally; server storage is not active in M1.`,
-      tone: 'info',
-    });
+    setUploadProgress(0);
+    try {
+      const created = await uploadMutation.mutateAsync({
+        file,
+        onProgress: (pct) => setUploadProgress(pct),
+      });
+      pushToast({
+        title: 'PDF uploaded',
+        description: `${created.title} is now processing.`,
+        tone: 'success',
+      });
+    } catch (err) {
+      const msg =
+        err instanceof ApiClientError
+          ? err.message
+          : 'Unable to upload PDF. Please try again.';
+      setUploadError(msg);
+      pushToast({ title: 'Upload failed', description: msg, tone: 'error' });
+    } finally {
+      setUploadProgress(null);
+    }
   };
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (file) {
-      inspectSelectedFile(file);
+      void handleUploadFile(file);
     }
     event.target.value = '';
   };
@@ -106,20 +157,94 @@ export function DocumentsPage() {
     setIsDragging(false);
     const file = event.dataTransfer.files?.[0];
     if (file) {
-      inspectSelectedFile(file);
+      void handleUploadFile(file);
     }
   };
+
+  const openRenameDialog = (doc: DocumentItem) => {
+    setRenamingDoc(doc);
+    setRenameValue(doc.title);
+    setRenameError(null);
+  };
+
+  const submitRename = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!renamingDoc) return;
+    const trimmed = renameValue.trim();
+    if (!trimmed) {
+      setRenameError('Document title cannot be empty.');
+      return;
+    }
+    try {
+      await renameMutation.mutateAsync({ id: renamingDoc.id, title: trimmed });
+      pushToast({ title: 'Document renamed', tone: 'success' });
+      setRenamingDoc(null);
+    } catch (err) {
+      setRenameError(
+        err instanceof ApiClientError ? err.message : 'Unable to rename document.'
+      );
+    }
+  };
+
+  const handleRetry = async (doc: DocumentItem) => {
+    try {
+      await retryMutation.mutateAsync(doc.id);
+      pushToast({
+        title: 'Processing restarted',
+        description: `${doc.title} was re-queued for ingestion.`,
+        tone: 'info',
+      });
+    } catch (err) {
+      pushToast({
+        title: 'Retry failed',
+        description:
+          err instanceof ApiClientError ? err.message : 'Unable to retry processing.',
+        tone: 'error',
+      });
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!deletingDoc) return;
+    try {
+      await deleteMutation.mutateAsync(deletingDoc.id);
+      pushToast({
+        title: 'Document deleted',
+        description: `${deletingDoc.title} and its index records were scheduled for purge.`,
+        tone: 'success',
+      });
+      setDeletingDoc(null);
+    } catch (err) {
+      pushToast({
+        title: 'Delete failed',
+        description:
+          err instanceof ApiClientError ? err.message : 'Unable to delete document.',
+        tone: 'error',
+      });
+    }
+  };
+
+  const items = docsQuery.data?.items ?? [];
+  const totalCount = docsQuery.data?.total ?? 0;
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="My Documents"
         description="Upload study PDFs, monitor extraction progress, and manage your indexed library."
-        badge={<Badge variant="neutral">PDF Upload in M3</Badge>}
+        badge={
+          <Badge variant="brand">
+            {totalCount} / {maxDocsPerUser} PDFs
+          </Badge>
+        }
         actions={
-          <Button variant="primary" onClick={() => fileInputRef.current?.click()}>
+          <Button
+            variant="primary"
+            disabled={uploadMutation.isPending}
+            onClick={() => fileInputRef.current?.click()}
+          >
             <FileUp className="h-4 w-4" aria-hidden="true" />
-            Select PDF
+            Upload PDF
           </Button>
         }
       />
@@ -129,7 +254,7 @@ export function DocumentsPage() {
           <CardTitle>Upload Study PDF</CardTitle>
           <CardDescription>
             Text-based PDFs up to {formatBytes(maxUploadBytes)} and {maxPages} pages.
-            Scanned/encrypted PDFs are rejected server-side.
+            Scanned or encrypted PDFs are rejected server-side.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -141,7 +266,7 @@ export function DocumentsPage() {
             onDragLeave={() => setIsDragging(false)}
             onDrop={handleDrop}
             className={cn(
-              'flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-9 text-center transition-colors',
+              'flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-8 text-center transition-colors',
               isDragging
                 ? 'border-brand-600 bg-brand-50/60'
                 : 'border-slate-200 bg-slate-50/50 hover:border-slate-300'
@@ -153,8 +278,9 @@ export function DocumentsPage() {
               type="file"
               accept="application/pdf,.pdf"
               onChange={handleFileChange}
+              disabled={uploadMutation.isPending}
               className="sr-only"
-              aria-label="Select a PDF file to validate"
+              aria-label="Select a PDF file to upload"
             />
             <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-surface text-brand-600 shadow-sm">
               <FileUp className="h-5 w-5" aria-hidden="true" />
@@ -163,47 +289,47 @@ export function DocumentsPage() {
               Drop a PDF here, or{' '}
               <button
                 type="button"
+                disabled={uploadMutation.isPending}
                 onClick={() => fileInputRef.current?.click()}
-                className="text-brand-600 underline-offset-4 hover:underline"
+                className="text-brand-600 underline-offset-4 hover:underline disabled:opacity-50"
               >
                 browse files
               </button>
             </p>
             <p className="mt-1 text-xs text-ink-muted">
               Max {formatBytes(maxUploadBytes)} · Max {maxPages} pages · Private per-user
-              storage (M3)
+              storage
             </p>
           </div>
 
-          {selectedNotice ? (
-            <div
-              role="status"
-              className={cn(
-                'mt-4 flex items-start gap-3 rounded-xl border p-3.5 text-sm',
-                selectedNotice.valid
-                  ? 'border-brand-100 bg-brand-50/60 text-ink'
-                  : 'border-rose-200 bg-rose-50/70 text-ink'
-              )}
-            >
-              {selectedNotice.valid ? (
-                <CheckCircle2
-                  className="mt-0.5 h-4 w-4 shrink-0 text-brand-600"
-                  aria-hidden="true"
-                />
-              ) : (
-                <AlertTriangle
-                  className="mt-0.5 h-4 w-4 shrink-0 text-rose-600"
-                  aria-hidden="true"
-                />
-              )}
-              <div className="min-w-0 flex-1">
-                <p className="truncate font-medium">
-                  {selectedNotice.filename} ({formatBytes(selectedNotice.size)})
-                </p>
-                <p className="mt-0.5 text-xs text-ink-secondary">
-                  {selectedNotice.reason}
-                </p>
+          {uploadProgress !== null ? (
+            <div className="mt-4 space-y-1.5">
+              <div className="flex items-center justify-between text-xs text-ink-secondary">
+                <span>Uploading PDF securely...</span>
+                <span className="tabular-nums font-medium">{uploadProgress}%</span>
               </div>
+              <div
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={uploadProgress}
+                className="h-2 w-full overflow-hidden rounded-full bg-slate-100"
+              >
+                <div
+                  className="h-full bg-brand-600 transition-all duration-150"
+                  style={{ width: `${uploadProgress}%` }}
+                />
+              </div>
+            </div>
+          ) : null}
+
+          {uploadError ? (
+            <div
+              role="alert"
+              className="mt-4 flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50/70 p-3.5 text-sm text-rose-900"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
+              <span>{uploadError}</span>
             </div>
           ) : null}
         </CardContent>
@@ -214,7 +340,7 @@ export function DocumentsPage() {
           <div>
             <CardTitle>Document Library</CardTitle>
             <CardDescription>
-              0 documents stored. Search and status filters are ready for M3.
+              {totalCount} {totalCount === 1 ? 'document' : 'documents'} in your workspace.
             </CardDescription>
           </div>
 
@@ -236,7 +362,7 @@ export function DocumentsPage() {
             <div
               role="group"
               aria-label="Filter documents by status"
-              className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5"
+              className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-slate-50 p-0.5"
             >
               {(['all', 'ready', 'processing', 'failed'] as const).map((tab) => (
                 <button
@@ -258,22 +384,19 @@ export function DocumentsPage() {
         </CardHeader>
 
         <CardContent>
-          {isLoading ? (
-            <LoadingState
-              label="Loading document library..."
-              isWakingUp={isWakingUp}
-            />
-          ) : isError ? (
+          {docsQuery.isLoading ? (
+            <LoadingState label="Loading document library..." />
+          ) : docsQuery.isError ? (
             <ErrorState
               title="Could not load documents"
               message={
-                error instanceof Error
-                  ? error.message
+                docsQuery.error instanceof Error
+                  ? docsQuery.error.message
                   : 'Unable to reach the StudyMind AI API.'
               }
-              onRetry={() => void refetch()}
+              onRetry={() => void docsQuery.refetch()}
             />
-          ) : (
+          ) : items.length === 0 ? (
             <EmptyState
               icon={<FileText className="h-5 w-5" aria-hidden="true" />}
               title={
@@ -281,76 +404,141 @@ export function DocumentsPage() {
                   ? 'No matching documents'
                   : 'Your document library is empty'
               }
-              description="Once PDF ingestion is enabled in Milestone 3, uploaded documents will appear here with Processing, Ready, and Failed states."
+              description={
+                searchQuery || statusFilter !== 'all'
+                  ? 'Try clearing your search or status filter.'
+                  : 'Upload your first study PDF above to extract pages and build its vector index.'
+              }
             />
+          ) : (
+            <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-surface">
+              {items.map((doc) => (
+                <li
+                  key={doc.id}
+                  className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <FileText className="h-4 w-4 shrink-0 text-brand-600" aria-hidden="true" />
+                      <span className="truncate text-sm font-semibold text-ink">
+                        {doc.title}
+                      </span>
+                      {renderStatusBadge(doc.status)}
+                    </div>
+
+                    <p className="truncate text-xs text-ink-muted">
+                      {doc.original_filename} · {formatBytes(doc.size_bytes)}
+                      {doc.page_count !== null ? ` · ${doc.page_count} pages` : ''}
+                      {doc.status === 'ready' ? ` · ${doc.chunk_count} chunks` : ''}
+                    </p>
+
+                    {doc.warning ? (
+                      <p className="text-xs text-amber-700">{doc.warning}</p>
+                    ) : null}
+
+                    {doc.status === 'failed' && doc.failure_message ? (
+                      <p className="text-xs text-rose-700" role="alert">
+                        {doc.failure_message}
+                      </p>
+                    ) : null}
+                  </div>
+
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    {doc.status === 'failed' ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={retryMutation.isPending}
+                        onClick={() => void handleRetry(doc)}
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                        Retry
+                      </Button>
+                    ) : null}
+
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => openRenameDialog(doc)}
+                      aria-label={`Rename ${doc.title}`}
+                    >
+                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                      Rename
+                    </Button>
+
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setDeletingDoc(doc)}
+                      aria-label={`Delete ${doc.title}`}
+                      className="text-rose-700 hover:border-rose-300 hover:bg-rose-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      Delete
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
           )}
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <CardTitle>Document Status Lifecycle (Design System Reference)</CardTitle>
-              <CardDescription>
-                Visual specification for M3–M4 document states. Illustrative layout only,
-                not live user records.
-              </CardDescription>
-            </div>
-            <Badge variant="neutral">Design Reference</Badge>
+      <Dialog
+        open={renamingDoc !== null}
+        onClose={() => setRenamingDoc(null)}
+        title="Rename document"
+        description="Update the display title shown in your library."
+      >
+        <form onSubmit={(e) => void submitRename(e)} className="space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="rename-document-input">Document Title</Label>
+            <Input
+              id="rename-document-input"
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              maxLength={255}
+              required
+            />
+            {renameError ? (
+              <p className="text-xs text-rose-700">{renameError}</p>
+            ) : null}
           </div>
-        </CardHeader>
-        <CardContent>
-          <div className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-surface">
-            <div className="flex flex-col gap-2 p-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-center gap-3">
-                <Clock className="h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
-                <div>
-                  <p className="text-sm font-medium text-ink">
-                    Processing state variant
-                  </p>
-                  <p className="text-xs text-ink-muted">
-                    Extracting pages in isolated subprocess &amp; verifying Qdrant IDs.
-                  </p>
-                </div>
-              </div>
-              <Badge variant="warning">Processing</Badge>
-            </div>
 
-            <div className="flex flex-col gap-2 p-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-center gap-3">
-                <CheckCircle2
-                  className="h-4 w-4 shrink-0 text-emerald-600"
-                  aria-hidden="true"
-                />
-                <div>
-                  <p className="text-sm font-medium text-ink">Ready state variant</p>
-                  <p className="text-xs text-ink-muted">
-                    Full Qdrant point-ID set verified; eligible for Chat &amp; Quizzes.
-                  </p>
-                </div>
-              </div>
-              <Badge variant="success">Ready</Badge>
-            </div>
-
-            <div className="flex flex-col gap-2 p-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-center gap-3">
-                <AlertTriangle
-                  className="h-4 w-4 shrink-0 text-rose-600"
-                  aria-hidden="true"
-                />
-                <div>
-                  <p className="text-sm font-medium text-ink">Failed state variant</p>
-                  <p className="text-xs text-ink-muted">
-                    Displays stable failure code (e.g. scanned/encrypted PDF) and retry.
-                  </p>
-                </div>
-              </div>
-              <Badge variant="danger">Failed</Badge>
-            </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setRenamingDoc(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={renameMutation.isPending}>
+              {renameMutation.isPending ? 'Saving...' : 'Save title'}
+            </Button>
           </div>
-        </CardContent>
-      </Card>
+        </form>
+      </Dialog>
+
+      <Dialog
+        open={deletingDoc !== null}
+        onClose={() => setDeletingDoc(null)}
+        title="Delete document?"
+        description={
+          deletingDoc
+            ? `Deleting "${deletingDoc.title}" permanently removes the stored PDF, extracted text chunks, and vector records.`
+            : undefined
+        }
+      >
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" onClick={() => setDeletingDoc(null)}>
+            Cancel
+          </Button>
+          <Button
+            variant="danger"
+            disabled={deleteMutation.isPending}
+            onClick={() => void confirmDelete()}
+          >
+            {deleteMutation.isPending ? 'Deleting...' : 'Delete permanently'}
+          </Button>
+        </div>
+      </Dialog>
     </div>
   );
 }

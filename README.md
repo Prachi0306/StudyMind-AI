@@ -2,8 +2,8 @@
 
 **StudyMind AI** is an AI-powered study assistant built for college students to upload text-based study PDFs, ask grounded questions across one or multiple documents with verifiable page citations, and generate Easy / Medium / Hard MCQ quizzes with source explanations.
 
-> **Current Status:** **Milestone 2 (M2 — Authentication)** complete.  
-> Argon2id signup/login, short-lived in-memory JWTs, rotating `HttpOnly` refresh cookies with reuse detection, CSRF/Origin checks, rate limiting, and protected React routes are active. PDF ingestion (M3), vector indexing (M4), RAG chat & citations (M5–M6), and quiz generation (M8) remain scheduled for their respective milestones.
+> **Current Status:** **Milestone 3 (M3 — PDF Upload & Processing)** complete.  
+> Streamed PDF upload validation, isolated `pypdf` subprocess extraction, page-bounded chunking, durable PostgreSQL job queue with lease recovery, Qdrant ID-set verification, private object storage adapters, and document rename/retry/delete UI are active. Grounded RAG chat & citations (M5–M6) and quiz generation (M8) remain scheduled for later milestones.
 
 ---
 
@@ -132,6 +132,13 @@ Health & authentication endpoints:
 - `POST /api/v1/auth/refresh` — Rotate refresh cookie with reuse detection & family revocation (requires matching `Origin` + `X-CSRF-Token`)
 - `POST /api/v1/auth/logout` — Revoke refresh token family and clear cookies (requires matching `Origin` + `X-CSRF-Token`)
 - `GET /api/v1/auth/me` — Return authenticated user derived strictly from Bearer JWT
+- `POST /api/v1/documents` — Upload PDF (`<= 10 MB`), validate signature, store privately, enqueue ingestion (`201`)
+- `GET /api/v1/documents` — List owned active documents with status/search filters
+- `GET /api/v1/documents/{id}` & `/status` — Metadata and processing progress (`404` if missing or foreign)
+- `PATCH /api/v1/documents/{id}` — Rename owned document
+- `POST /api/v1/documents/{id}/retry` — Retry failed ingestion
+- `GET /api/v1/documents/{id}/file` — Ownership-checked PDF stream
+- `DELETE /api/v1/documents/{id}` — Tombstone, purge chunks, redact derived snippets, and queue durable storage/vector cleanup
 
 ### 3. Frontend Setup
 
@@ -198,7 +205,7 @@ Before closing infrastructure spikes on live Vercel + Render hosts, measure and 
 |---|---|---|
 | **M1 — Foundation** | **Complete** | App shell, UI system, FastAPI, 17-table schema, Alembic, health endpoints, CI, docs |
 | **M2 — Authentication** | **Complete** | Signup/login/logout, Argon2id, JWT + rotating refresh cookies, reuse detection, CSRF, protected UI |
-| M3–M4 — Ingestion & Indexing | Upcoming | Streamed PDF upload, isolated `pypdf` subprocess, durable jobs, Qdrant ID verification |
-| M5–M6 — Retrieval & Chat | Upcoming | Multi-PDF filtered RAG, refusal thresholds, page citations, PDF.js viewer |
+| **M3 — PDF Upload & Processing** | **Complete** | Streamed PDF upload, isolated `pypdf` subprocess, page-bounded chunking, durable leased jobs, Qdrant verification, rename/delete UI |
+| M4–M6 — Retrieval & Chat | Upcoming | Multi-PDF filtered RAG, refusal thresholds, page citations, PDF.js viewer |
 | M7 — Management | Upcoming | Document rename/delete cleanup, conversation history delete |
 | M8–M10 — Quizzes & Release | Upcoming | Difficulty-tiered MCQs, deterministic scoring, security hardening, RAG evaluation |

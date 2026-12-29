@@ -1,4 +1,4 @@
-"""Shared FastAPI dependencies including verified user authentication."""
+"""Shared FastAPI dependencies including verified user authentication and providers."""
 
 from typing import Annotated
 
@@ -11,6 +11,8 @@ from app.core.exceptions import UnauthorizedError
 from app.core.security import decode_access_token
 from app.db.session import get_db
 from app.models.user import User
+from app.providers.storage.base import StorageProvider
+from app.providers.storage.dev import build_storage_provider
 from app.repositories.user import UserRepository
 
 
@@ -44,4 +46,13 @@ def get_current_user(
     return user
 
 
+def get_storage_provider(request: Request, settings: SettingsDep) -> StorageProvider:
+    """Resolve storage provider from app.state override (tests) or settings."""
+    override = getattr(request.app.state, "storage_provider", None)
+    if override is not None:
+        return override  # type: ignore[no-any-return]
+    return build_storage_provider(settings)
+
+
 CurrentUserDep = Annotated[User, Depends(get_current_user)]
+StorageProviderDep = Annotated[StorageProvider, Depends(get_storage_provider)]

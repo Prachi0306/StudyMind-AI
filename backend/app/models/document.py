@@ -7,6 +7,7 @@ from sqlalchemy import (
     BigInteger,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -24,6 +25,12 @@ class Document(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __tablename__ = "documents"
     __table_args__ = (
         UniqueConstraint("id", "user_id", name="uq_documents_id_user_id"),
+        Index(
+            "ix_documents_user_deleted_created",
+            "user_id",
+            "deleted_at",
+            "created_at",
+        ),
     )
 
     user_id: Mapped[uuid.UUID] = mapped_column(

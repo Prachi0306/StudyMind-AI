@@ -15,6 +15,7 @@ class Job(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __tablename__ = "jobs"
     __table_args__ = (
         Index("ix_jobs_claimable", "status", "run_after"),
+        Index("ix_jobs_type_status", "type", "status"),
     )
 
     user_id: Mapped[uuid.UUID | None] = mapped_column(

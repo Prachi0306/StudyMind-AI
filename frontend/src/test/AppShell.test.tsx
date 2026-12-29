@@ -66,6 +66,12 @@ function mockAuthenticatedApi(options?: { systemOffline?: boolean }) {
         headers: { 'content-type': 'application/json' },
       });
     }
+    if (url.includes('/v1/documents')) {
+      return new Response(
+        JSON.stringify({ items: [], total: 0, limit: 50, offset: 0 }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }
     if (options?.systemOffline) {
       throw new TypeError('Failed to fetch');
     }

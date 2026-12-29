@@ -21,7 +21,7 @@ class StorageProvider(Protocol):
         """Persist raw bytes under an opaque server-generated key."""
         ...
 
-    async def stream_get(self, key: str) -> AsyncIterator[bytes]:
+    def stream_get(self, key: str) -> AsyncIterator[bytes]:
         """Stream stored bytes for ownership-checked delivery."""
         ...
 

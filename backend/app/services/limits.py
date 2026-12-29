@@ -31,11 +31,14 @@ def enforce_auth_rate_limit(
     scope: str,
     client_ip: str,
     settings: Settings,
+    max_attempts: int | None = None,
+    window_seconds: int | None = None,
 ) -> None:
-    """Apply fixed-window rate limiting to authentication endpoints."""
-    window_seconds = settings.auth_rate_limit_window_seconds
+    """Apply fixed-window rate limiting to authentication and upload endpoints."""
+    resolved_window = window_seconds or settings.auth_rate_limit_window_seconds
+    resolved_max = max_attempts or settings.auth_rate_limit_max_attempts
     now_ts = int(datetime.now(UTC).timestamp())
-    bucket_start_ts = now_ts - (now_ts % window_seconds)
+    bucket_start_ts = now_ts - (now_ts % resolved_window)
     window_start = datetime.fromtimestamp(bucket_start_ts, tz=UTC)
     hashed_key = hashlib.sha256(f"{scope}:{client_ip}".encode()).hexdigest()
 
@@ -43,9 +46,9 @@ def enforce_auth_rate_limit(
     count = repo.increment_window(hashed_key=hashed_key, window_start=window_start)
     db.commit()
 
-    if count > settings.auth_rate_limit_max_attempts:
-        retry_after = max(1, (bucket_start_ts + window_seconds) - now_ts)
+    if count > resolved_max:
+        retry_after = max(1, (bucket_start_ts + resolved_window) - now_ts)
         raise RateLimitError(
-            message="Too many authentication attempts. Please wait before trying again.",
+            message="Too many requests. Please wait before trying again.",
             retry_after=retry_after,
         )

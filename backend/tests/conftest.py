@@ -28,6 +28,7 @@ def test_settings(tmp_path: Path) -> Settings:
         environment="test",
         database_url=db_url,
         cors_origins=["http://localhost:5173"],
+        worker_enabled=False,
     )
 
 

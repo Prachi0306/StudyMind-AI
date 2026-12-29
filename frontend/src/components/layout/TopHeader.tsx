@@ -97,6 +97,7 @@ export function TopHeader({
             <button
               type="button"
               onClick={toggle}
+              aria-label={user?.email ? `Account menu for ${user.email}` : 'Account menu'}
               aria-expanded={open}
               aria-haspopup="menu"
               className="inline-flex h-9 max-w-[200px] items-center gap-2 rounded-lg border border-slate-200 bg-surface px-2.5 text-sm font-medium text-ink transition-colors hover:bg-slate-50"

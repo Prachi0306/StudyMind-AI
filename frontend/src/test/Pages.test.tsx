@@ -18,8 +18,8 @@ const MOCK_USER: AuthUser = {
 
 const MOCK_STATUS: SystemStatus = {
   service: 'StudyMind AI',
-  version: '0.2.0',
-  milestone: 'M2 Authentication',
+  version: '0.3.0',
+  milestone: 'M3 PDF Upload & Processing',
   environment: 'test',
   database: 'ok',
   limits: {
@@ -34,7 +34,7 @@ const MOCK_STATUS: SystemStatus = {
   },
   capabilities: {
     auth_enabled: true,
-    documents_enabled: false,
+    documents_enabled: true,
     chat_enabled: false,
     quizzes_enabled: false,
     ai_enabled: false,
@@ -50,6 +50,12 @@ function renderRoute(route: string) {
         status: 200,
         headers: { 'content-type': 'application/json' },
       });
+    }
+    if (url.includes('/v1/documents')) {
+      return new Response(
+        JSON.stringify({ items: [], total: 0, limit: 50, offset: 0 }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
     }
     return new Response(JSON.stringify(MOCK_STATUS), {
       status: 200,
@@ -71,34 +77,32 @@ function renderRoute(route: string) {
   );
 }
 
-describe('Page behaviors and honest M1/M2 boundaries', () => {
+describe('Page behaviors and honest M1-M3 boundaries', () => {
   afterEach(() => {
     setAccessToken(null);
     vi.restoreAllMocks();
   });
 
-  it('DocumentsPage validates selected PDFs locally without faking an upload', async () => {
+  it('DocumentsPage rejects non-PDF and empty files before upload', async () => {
     const user = userEvent.setup({ applyAccept: false });
     renderRoute('/documents');
 
-    const input = await screen.findByLabelText('Select a PDF file to validate');
+    const input = await screen.findByLabelText('Select a PDF file to upload');
 
     const badFile = new File(['hello'], 'notes.txt', { type: 'text/plain' });
     await user.upload(input, badFile);
-    expect(
-      screen.getByText(/Only PDF files are accepted by StudyMind AI/i)
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /Only PDF files are accepted by StudyMind AI/i
+    );
 
-    const validPdf = new File(['%PDF-1.4 sample'], 'lecture1.pdf', {
-      type: 'application/pdf',
-    });
-    await user.upload(input, validPdf);
-    expect(
-      screen.getByText(/Server upload & durable PDF ingestion activate in Milestone 3/i)
-    ).toBeInTheDocument();
+    const emptyPdf = new File([], 'empty.pdf', { type: 'application/pdf' });
+    await user.upload(input, emptyPdf);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /Selected PDF file is empty/i
+    );
   });
 
-  it('ChatWorkspacePage updates character count, opens citation view, and keeps Send disabled in M2', async () => {
+  it('ChatWorkspacePage updates character count, opens citation view, and keeps Send disabled in M3', async () => {
     const user = userEvent.setup();
     renderRoute('/chat/new');
 

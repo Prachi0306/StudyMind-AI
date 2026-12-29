@@ -12,14 +12,20 @@ from app.api.v1.router import api_v1_router
 from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
-from app.core.security import RequestContextMiddleware, SecurityHeadersMiddleware
+from app.core.security import (
+    RequestContextMiddleware,
+    SecurityHeadersMiddleware,
+    UploadBodyLimitMiddleware,
+)
+from app.db.session import get_session_factory
+from app.workers.runner import BackgroundJobWorker
 
 logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Handle application startup and clean shutdown."""
+    """Handle application startup, durable worker lifecycle, and clean shutdown."""
     settings: Settings = app.state.settings
     logger.info(
         "Starting StudyMind AI API",
@@ -28,7 +34,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             "milestone": settings.milestone,
         },
     )
+    worker: BackgroundJobWorker | None = None
+    if settings.worker_enabled:
+        session_factory = getattr(app.state, "session_factory", None) or get_session_factory()
+        worker = BackgroundJobWorker(
+            session_factory=session_factory,
+            settings=settings,
+        )
+        app.state.job_worker = worker
+        worker.start()
     yield
+    if worker is not None:
+        await worker.stop()
     logger.info("Shutting down StudyMind AI API")
 
 
@@ -46,7 +63,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = resolved_settings
 
-    # Middleware runs outer-to-inner; add security & correlation before CORS
+    # Middleware runs outer-to-inner; add upload limit inside CORS/security/correlation
+    app.add_middleware(
+        UploadBodyLimitMiddleware,
+        default_max_upload_bytes=resolved_settings.max_upload_bytes,
+        upload_path=f"{resolved_settings.api_v1_prefix}/documents",
+    )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=resolved_settings.cors_origins,

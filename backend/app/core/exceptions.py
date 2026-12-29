@@ -76,6 +76,35 @@ class ConflictError(AppError):
         )
 
 
+class UnprocessableError(AppError):
+    """Raised when uploaded content fails domain or PDF validation."""
+
+    def __init__(
+        self,
+        message: str = "Invalid request content.",
+        *,
+        code: str = "validation_error",
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(
+            code=code,
+            message=message,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            details=details,
+        )
+
+
+class PayloadTooLargeError(AppError):
+    """Raised when a streamed upload exceeds the configured byte limit."""
+
+    def __init__(self, message: str = "Uploaded file exceeds maximum allowed size.") -> None:
+        super().__init__(
+            code="payload_too_large",
+            message=message,
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+        )
+
+
 class RateLimitError(AppError):
     """Raised when rate or daily usage quotas are exceeded."""
 

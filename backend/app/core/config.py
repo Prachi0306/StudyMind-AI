@@ -22,8 +22,8 @@ class Settings(BaseSettings):
 
     # Application
     app_name: str = "StudyMind AI"
-    app_version: str = "0.2.0"
-    milestone: str = "M2 Authentication"
+    app_version: str = "0.3.0"
+    milestone: str = "M3 PDF Upload & Processing"
     environment: Literal["development", "test", "staging", "production"] = "development"
     debug: bool = False
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     trusted_proxy_count: int = Field(default=1, ge=0, le=5)
     auth_rate_limit_max_attempts: int = Field(default=15, ge=1, le=500)
     auth_rate_limit_window_seconds: int = Field(default=60, ge=10, le=3600)
+    upload_rate_limit_max_attempts: int = Field(default=20, ge=1, le=500)
+    upload_rate_limit_window_seconds: int = Field(default=60, ge=10, le=3600)
 
     # V1 Product Limits & Cost Controls (PRD Section 6 & Architecture Section 16)
     ai_enabled: bool = False
@@ -63,10 +65,43 @@ class Settings(BaseSettings):
     daily_quiz_limit: int = Field(default=5, ge=1, le=100)
     max_quiz_questions: int = Field(default=30, ge=1, le=30)
 
-    # Provider selection (gates open in M1; default noop until M3+)
-    storage_provider: str = "noop"
-    vector_provider: str = "noop"
-    embedding_provider: str = "noop"
+    # PDF Extraction & Chunking Controls
+    chunk_target_chars: int = Field(default=1600, ge=400, le=4000)
+    chunk_overlap_chars: int = Field(default=240, ge=0, le=800)
+    max_chunks_per_document: int = Field(default=1500, ge=50, le=5000)
+    pdf_extract_timeout_seconds: int = Field(default=60, ge=5, le=300)
+    pdf_extract_memory_mb: int = Field(default=256, ge=64, le=1024)
+
+    # Durable Job Worker Controls
+    worker_enabled: bool = True
+    worker_lease_seconds: int = Field(default=120, ge=15, le=600)
+    worker_heartbeat_seconds: int = Field(default=30, ge=5, le=120)
+    worker_max_attempts: int = Field(default=3, ge=1, le=10)
+    worker_backoff_base_seconds: int = Field(default=5, ge=1, le=120)
+
+    # Provider selection (dev_* options are strictly forbidden in staging/production)
+    storage_provider: Literal["noop", "s3", "dev_local"] = "noop"
+    s3_endpoint_url: str | None = None
+    s3_region: str = "auto"
+    s3_bucket_name: str = ""
+    s3_access_key_id: str = ""
+    s3_secret_access_key: str = ""
+    dev_local_storage_dir: str = ""
+
+    vector_provider: Literal["noop", "qdrant", "dev_memory"] = "noop"
+    qdrant_url: str = ""
+    qdrant_api_key: str = ""
+    qdrant_collection_prefix: str = "studymind_chunks"
+    qdrant_timeout_seconds: float = Field(default=15.0, ge=2.0, le=120.0)
+
+    embedding_provider: Literal["noop", "openai_compatible", "dev_deterministic"] = "noop"
+    embedding_api_base_url: str = "https://api.openai.com/v1"
+    embedding_api_key: str = ""
+    embedding_model_name: str = ""
+    embedding_dimension: int = Field(default=1536, ge=64, le=4096)
+    embedding_batch_size: int = Field(default=16, ge=1, le=64)
+    embedding_timeout_seconds: float = Field(default=30.0, ge=5.0, le=120.0)
+
     llm_provider: str = "noop"
 
     @field_validator("cors_origins", mode="before")
@@ -94,9 +129,30 @@ class Settings(BaseSettings):
             return self.cookie_secure
         return self.environment in {"staging", "production"}
 
+    @property
+    def index_version(self) -> str:
+        """Explicit vector index version encoding model and vector dimension."""
+        model_slug = (
+            self.embedding_model_name.strip().replace("/", "_").replace(" ", "-")
+            or self.embedding_provider
+        )
+        return f"{model_slug}:d{self.embedding_dimension}:v1"
+
+    @property
+    def qdrant_collection_name(self) -> str:
+        """Versioned Qdrant collection name encoding model and dimension."""
+        safe_model = "".join(
+            ch if ch.isalnum() or ch in {"_", "-"} else "_"
+            for ch in (self.embedding_model_name.strip() or self.embedding_provider)
+        )
+        return f"{self.qdrant_collection_prefix}_{safe_model}_{self.embedding_dimension}"
+
     @model_validator(mode="after")
     def validate_non_local_security(self) -> "Settings":
         """Reject unsafe development defaults when deployed to staging or production."""
+        if self.chunk_overlap_chars >= self.chunk_target_chars:
+            raise ValueError("CHUNK_OVERLAP_CHARS must be less than CHUNK_TARGET_CHARS")
+
         if self.environment in {"staging", "production"}:
             if self.jwt_secret_key == DEFAULT_DEV_JWT_SECRET:
                 raise ValueError("JWT_SECRET_KEY must be overridden outside development/test")
@@ -106,6 +162,14 @@ class Settings(BaseSettings):
                 raise ValueError("Wildcard CORS origin is not allowed in staging/production")
             if self.cookie_secure is False:
                 raise ValueError("COOKIE_SECURE cannot be false in staging/production")
+            if self.storage_provider == "dev_local":
+                raise ValueError("dev_local storage is forbidden in staging/production")
+            if self.vector_provider == "dev_memory":
+                raise ValueError("dev_memory vector store is forbidden in staging/production")
+            if self.embedding_provider == "dev_deterministic":
+                raise ValueError(
+                    "dev_deterministic embeddings are forbidden in staging/production"
+                )
         return self
 
 

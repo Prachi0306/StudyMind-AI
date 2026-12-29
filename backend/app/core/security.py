@@ -1,5 +1,6 @@
 """Password hashing, JWT lifecycle, opaque token hashing, CSRF/Origin checks, and HTTP security."""
 
+import contextlib
 import hashlib
 import ipaddress
 import logging
@@ -16,10 +17,11 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 from jwt import InvalidTokenError
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.config import Settings
-from app.core.exceptions import ForbiddenError, UnauthorizedError
+from app.core.exceptions import ForbiddenError, UnauthorizedError, error_payload
 from app.core.logging import request_id_ctx
 
 logger = logging.getLogger(__name__)
@@ -208,3 +210,95 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         if request.url.path.startswith("/api/"):
             response.headers.setdefault("Cache-Control", "no-store")
         return response
+
+
+class _RequestBodyTooLargeError(Exception):
+    """Internal control-flow signal when streamed ASGI body exceeds cap."""
+
+
+class UploadBodyLimitMiddleware:
+    """Enforce upload size caps while streaming ASGI request bytes before multipart spooling."""
+
+    _MULTIPART_ENVELOPE_OVERHEAD = 262_144
+
+    def __init__(self, app: ASGIApp, *, default_max_upload_bytes: int, upload_path: str) -> None:
+        self.app = app
+        self._default_max_upload_bytes = default_max_upload_bytes
+        self._upload_path = upload_path
+
+    def _resolve_limits(self, scope: Scope) -> tuple[int, int]:
+        asgi_app = scope.get("app")
+        state = getattr(asgi_app, "state", None)
+        settings = getattr(state, "settings", None)
+        raw_limit = getattr(settings, "max_upload_bytes", self._default_max_upload_bytes)
+        max_upload_bytes = int(raw_limit)
+        return max_upload_bytes, max_upload_bytes + self._MULTIPART_ENVELOPE_OVERHEAD
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope.get("method") != "POST":
+            await self.app(scope, receive, send)
+            return
+
+        if scope.get("path") != self._upload_path:
+            await self.app(scope, receive, send)
+            return
+
+        max_pdf_bytes, max_body_bytes = self._resolve_limits(scope)
+
+        for raw_name, raw_value in scope.get("headers", ()):
+            if raw_name.lower() == b"content-length":
+                try:
+                    if int(raw_value.decode("ascii")) > max_body_bytes:
+                        await self._send_413(scope, receive, send, max_pdf_bytes)
+                        return
+                except ValueError:
+                    pass
+                break
+
+        bytes_seen = 0
+        exceeded = False
+        response_started = False
+
+        async def limited_receive() -> Message:
+            nonlocal bytes_seen, exceeded
+            message = await receive()
+            if message.get("type") == "http.request":
+                body = message.get("body", b"")
+                bytes_seen += len(body)
+                if bytes_seen > max_body_bytes:
+                    exceeded = True
+                    raise _RequestBodyTooLargeError()
+            return message
+
+        async def tracked_send(message: Message) -> None:
+            nonlocal response_started
+            if exceeded:
+                # FastAPI wraps aborted multipart reads into a 400 HTTPException;
+                # suppress it so the client reliably receives 413 Payload Too Large.
+                return
+            if message.get("type") == "http.response.start":
+                response_started = True
+            await send(message)
+
+        with contextlib.suppress(_RequestBodyTooLargeError):
+            await self.app(scope, limited_receive, tracked_send)
+
+        if exceeded and not response_started:
+            await self._send_413(scope, receive, send, max_pdf_bytes)
+
+    async def _send_413(
+        self,
+        scope: Scope,
+        receive: Receive,
+        send: Send,
+        max_pdf_bytes: int,
+    ) -> None:
+        max_mb = max(1, max_pdf_bytes // (1024 * 1024))
+        response = JSONResponse(
+            status_code=413,
+            content=error_payload(
+                code="payload_too_large",
+                message=f"Upload exceeds the maximum allowed size of {max_mb} MB.",
+            ),
+        )
+        await response(scope, receive, send)

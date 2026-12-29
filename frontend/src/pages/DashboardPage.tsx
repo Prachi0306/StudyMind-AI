@@ -20,6 +20,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { PageHeader } from '@/components/ui/PageHeader';
+import { useDocumentsQuery } from '@/lib/api/documents';
 import { useSystemStatus } from '@/lib/api/system';
 import { useAuth } from '@/lib/auth/useAuth';
 import { formatBytes } from '@/lib/format';
@@ -27,6 +28,7 @@ import { formatBytes } from '@/lib/format';
 export function DashboardPage() {
   const { user } = useAuth();
   const { data, isLoading, isError, error, refetch, isWakingUp } = useSystemStatus();
+  const docsQuery = useDocumentsQuery({ limit: 3 });
 
   const maxSizeLabel = data ? formatBytes(data.limits.max_upload_bytes) : '10 MB';
   const maxPages = data?.limits.max_pdf_pages ?? 100;
@@ -81,11 +83,13 @@ export function DashboardPage() {
         <Card>
           <CardHeader className="pb-2">
             <CardDescription>Documents in Library</CardDescription>
-            <CardTitle className="text-2xl tabular-nums">0 / {maxDocs}</CardTitle>
+            <CardTitle className="text-2xl tabular-nums">
+              {docsQuery.data?.total ?? 0} / {maxDocs}
+            </CardTitle>
           </CardHeader>
           <CardContent>
             <p className="text-xs text-ink-muted">
-              Up to {maxSizeLabel} and {maxPages} pages per PDF (M3).
+              Up to {maxSizeLabel} and {maxPages} pages per PDF.
             </p>
           </CardContent>
         </Card>
@@ -133,18 +137,42 @@ export function DashboardPage() {
             </Link>
           </CardHeader>
           <CardContent>
-            <EmptyState
-              icon={<FileText className="h-5 w-5" aria-hidden="true" />}
-              title="No documents uploaded yet"
-              description="Upload lecture notes or textbook chapters once ingestion activates in M3 to index them page-by-page."
-              action={
-                <Link to="/documents">
-                  <Button variant="outline" size="sm">
-                    Go to My Documents
-                  </Button>
-                </Link>
-              }
-            />
+            {docsQuery.data?.items && docsQuery.data.items.length > 0 ? (
+              <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200">
+                {docsQuery.data.items.map((doc) => (
+                  <li
+                    key={doc.id}
+                    className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm"
+                  >
+                    <span className="truncate font-medium text-ink">{doc.title}</span>
+                    <Badge
+                      variant={
+                        doc.status === 'ready'
+                          ? 'success'
+                          : doc.status === 'processing'
+                            ? 'warning'
+                            : 'danger'
+                      }
+                    >
+                      {doc.status}
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <EmptyState
+                icon={<FileText className="h-5 w-5" aria-hidden="true" />}
+                title="No documents uploaded yet"
+                description="Upload lecture notes or textbook chapters to extract pages and index them."
+                action={
+                  <Link to="/documents">
+                    <Button variant="outline" size="sm">
+                      Go to My Documents
+                    </Button>
+                  </Link>
+                }
+              />
+            )}
           </CardContent>
         </Card>
 
@@ -234,7 +262,7 @@ export function DashboardPage() {
               </li>
               <li className="flex items-center justify-between">
                 <span>PDF upload &amp; ingestion</span>
-                <Badge variant="neutral">M3–M4</Badge>
+                <Badge variant="success">Active</Badge>
               </li>
               <li className="flex items-center justify-between">
                 <span>Grounded RAG &amp; citations</span>

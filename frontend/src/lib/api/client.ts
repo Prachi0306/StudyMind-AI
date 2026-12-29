@@ -185,3 +185,83 @@ export async function apiRequest<T>(
 
   return parsed as T;
 }
+
+export function uploadFormDataWithProgress<T>(
+  path: string,
+  formData: FormData,
+  options: { onProgress?: (percent: number) => void } = {},
+  hasRetried = false
+): Promise<T> {
+  const baseUrl = getApiBaseUrl();
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const url = `${baseUrl}${normalizedPath}`;
+
+  return new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url, true);
+    xhr.withCredentials = true;
+
+    if (inMemoryAccessToken) {
+      xhr.setRequestHeader('Authorization', `Bearer ${inMemoryAccessToken}`);
+    }
+    const csrfToken = getCookieValue('studymind_csrf');
+    if (csrfToken) {
+      xhr.setRequestHeader('X-CSRF-Token', csrfToken);
+    }
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        const percent = Math.min(100, Math.round((event.loaded / event.total) * 100));
+        options.onProgress?.(percent);
+      }
+    };
+
+    xhr.onerror = () => {
+      reject(
+        new ApiClientError(
+          'Unable to reach the StudyMind AI backend service. Check that the API server is running.',
+          { status: 0, code: 'network_error' }
+        )
+      );
+    };
+
+    xhr.onload = async () => {
+      if (xhr.status === 401 && !hasRetried && refreshHandler !== null) {
+        const nextToken = await coordinateTokenRefresh(refreshHandler);
+        if (nextToken) {
+          uploadFormDataWithProgress<T>(path, formData, options, true).then(resolve, reject);
+          return;
+        }
+        setAccessToken(null);
+        authFailureHandler?.();
+      }
+
+      let parsed: unknown = null;
+      try {
+        parsed = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+      } catch {
+        parsed = null;
+      }
+
+      if (xhr.status < 200 || xhr.status >= 300) {
+        const envelope = parsed as Partial<ApiErrorEnvelope> | null;
+        reject(
+          new ApiClientError(
+            envelope?.error?.message || `Upload failed with status ${xhr.status}.`,
+            {
+              status: xhr.status,
+              code: envelope?.error?.code || `http_${xhr.status}`,
+              details: envelope?.error?.details ?? {},
+            }
+          )
+        );
+        return;
+      }
+
+      options.onProgress?.(100);
+      resolve(parsed as T);
+    };
+
+    xhr.send(formData);
+  });
+}

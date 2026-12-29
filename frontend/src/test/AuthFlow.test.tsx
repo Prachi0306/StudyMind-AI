@@ -80,6 +80,12 @@ describe('Authentication UI, Protected Routes, Session Restore, and Logout', () 
           headers: { 'content-type': 'application/json' },
         });
       }
+      if (url.includes('/v1/documents')) {
+        return new Response(
+          JSON.stringify({ items: [], total: 0, limit: 50, offset: 0 }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
       return new Response(JSON.stringify(MOCK_STATUS), {
         status: 200,
         headers: { 'content-type': 'application/json' },
@@ -145,6 +151,12 @@ describe('Authentication UI, Protected Routes, Session Restore, and Logout', () 
           headers: { 'content-type': 'application/json' },
         });
       }
+      if (url.includes('/v1/documents')) {
+        return new Response(
+          JSON.stringify({ items: [], total: 0, limit: 50, offset: 0 }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
       return new Response(JSON.stringify(MOCK_STATUS), {
         status: 200,
         headers: { 'content-type': 'application/json' },
@@ -185,6 +197,12 @@ describe('Authentication UI, Protected Routes, Session Restore, and Logout', () 
           status: 200,
           headers: { 'content-type': 'application/json' },
         });
+      }
+      if (url.includes('/v1/documents')) {
+        return new Response(
+          JSON.stringify({ items: [], total: 0, limit: 50, offset: 0 }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
       }
       return new Response(JSON.stringify(MOCK_STATUS), {
         status: 200,
@@ -235,6 +253,12 @@ describe('Authentication UI, Protected Routes, Session Restore, and Logout', () 
           headers: { 'content-type': 'application/json' },
         });
       }
+      if (url.includes('/v1/documents')) {
+        return new Response(
+          JSON.stringify({ items: [], total: 0, limit: 50, offset: 0 }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
       return new Response(JSON.stringify(MOCK_STATUS), {
         status: 200,
         headers: { 'content-type': 'application/json' },
@@ -268,6 +292,12 @@ describe('Authentication UI, Protected Routes, Session Restore, and Logout', () 
       }
       if (url.includes('/v1/auth/logout')) {
         throw new TypeError('Network failure');
+      }
+      if (url.includes('/v1/documents')) {
+        return new Response(
+          JSON.stringify({ items: [], total: 0, limit: 50, offset: 0 }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
       }
       return new Response(JSON.stringify(MOCK_STATUS), {
         status: 200,
