@@ -50,7 +50,7 @@ def get_system_status(settings: Settings, db: Session) -> SystemStatusResponse:
             max_quiz_questions=settings.max_quiz_questions,
         ),
         capabilities=MilestoneCapabilitiesSchema(
-            auth_enabled=False,
+            auth_enabled=True,
             documents_enabled=False,
             chat_enabled=False,
             quizzes_enabled=False,

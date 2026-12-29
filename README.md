@@ -2,8 +2,8 @@
 
 **StudyMind AI** is an AI-powered study assistant built for college students to upload text-based study PDFs, ask grounded questions across one or multiple documents with verifiable page citations, and generate Easy / Medium / Hard MCQ quizzes with source explanations.
 
-> **Current Status:** **Milestone 1 (M1 — Foundation)** complete.  
-> Authentication (M2), PDF ingestion (M3), vector indexing (M4), RAG chat & citations (M5–M6), and quiz generation (M8) are intentionally deferred to their scheduled milestones. Unfinished capabilities are clearly marked in the UI and never simulated with fake data.
+> **Current Status:** **Milestone 2 (M2 — Authentication)** complete.  
+> Argon2id signup/login, short-lived in-memory JWTs, rotating `HttpOnly` refresh cookies with reuse detection, CSRF/Origin checks, rate limiting, and protected React routes are active. PDF ingestion (M3), vector indexing (M4), RAG chat & citations (M5–M6), and quiz generation (M8) remain scheduled for their respective milestones.
 
 ---
 
@@ -101,8 +101,11 @@ Copy-Item .env.example backend\.env
 
 Key variables:
 - `DATABASE_URL`: PostgreSQL connection string (`postgresql+psycopg://postgres:postgres@localhost:5432/studymind`)
-- `CORS_ORIGINS`: JSON list or comma-separated allowed origins (default `["http://localhost:5173"]`)
-- `JWT_SECRET_KEY`: Must be overridden outside `development` / `test`
+- `CORS_ORIGINS`: JSON list or comma-separated allowed origins (default `["http://localhost:5173"]`, also used for exact `Origin` validation on cookie-bearing `/refresh` and `/logout` requests)
+- `JWT_SECRET_KEY`: Must be overridden outside `development` / `test` (minimum 32 bytes)
+- `JWT_ISSUER` / `JWT_AUDIENCE`: Expected `iss` / `aud` claims for access JWTs
+- `COOKIE_SECURE`: Defaults to `false` in `development`/`test` (so local `http://localhost:5173` works over Vite proxy) and `true` in `staging`/`production` (cannot be `false` in staging/production)
+- `AUTH_RATE_LIMIT_MAX_ATTEMPTS` / `AUTH_RATE_LIMIT_WINDOW_SECONDS`: Fixed-window PostgreSQL rate limit per IP+route on `/signup`, `/login`, and `/refresh`
 - `AI_ENABLED`: Keep `false` until provider privacy/terms gates are closed
 
 ### 2. Backend Setup & Database Migrations
@@ -120,10 +123,15 @@ alembic upgrade head
 uvicorn app.main:app --reload --port 8000
 ```
 
-Health & system endpoints:
+Health & authentication endpoints:
 - `GET http://127.0.0.1:8000/health/live` — Process liveness (no DB query)
 - `GET http://127.0.0.1:8000/health/ready` — Safe DB readiness check (`200` or `503`)
-- `GET http://127.0.0.1:8000/api/v1/system/status` — Safe metadata, limits, and M1 capability flags
+- `GET http://127.0.0.1:8000/api/v1/system/status` — Safe metadata, limits, and active capability flags
+- `POST /api/v1/auth/signup` — Register with normalized email + Argon2id password (`201`)
+- `POST /api/v1/auth/login` — Authenticate and issue access JWT + rotating refresh cookie (`200`)
+- `POST /api/v1/auth/refresh` — Rotate refresh cookie with reuse detection & family revocation (requires matching `Origin` + `X-CSRF-Token`)
+- `POST /api/v1/auth/logout` — Revoke refresh token family and clear cookies (requires matching `Origin` + `X-CSRF-Token`)
+- `GET /api/v1/auth/me` — Return authenticated user derived strictly from Bearer JWT
 
 ### 3. Frontend Setup
 
@@ -189,7 +197,7 @@ Before closing infrastructure spikes on live Vercel + Render hosts, measure and 
 | Milestone | Status | Scope |
 |---|---|---|
 | **M1 — Foundation** | **Complete** | App shell, UI system, FastAPI, 17-table schema, Alembic, health endpoints, CI, docs |
-| M2 — Authentication | Upcoming | Signup/login/logout, Argon2id, JWT + rotating refresh cookies, isolation tests |
+| **M2 — Authentication** | **Complete** | Signup/login/logout, Argon2id, JWT + rotating refresh cookies, reuse detection, CSRF, protected UI |
 | M3–M4 — Ingestion & Indexing | Upcoming | Streamed PDF upload, isolated `pypdf` subprocess, durable jobs, Qdrant ID verification |
 | M5–M6 — Retrieval & Chat | Upcoming | Multi-PDF filtered RAG, refusal thresholds, page citations, PDF.js viewer |
 | M7 — Management | Upcoming | Document rename/delete cleanup, conversation history delete |

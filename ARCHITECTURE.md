@@ -758,3 +758,13 @@ Record the evidence URL, date checked, decision, and owner for each gate. Rechec
   - M3–M4 (Ingestion & Indexing): `documents`, `document_chunks`, `jobs`
   - M6–M7 (Chat & Management): `conversations`, `conversation_documents`, `messages`, `message_citations`, `usage_events`
   - M8 (Quizzes): `quizzes`, `quiz_documents`, `quiz_questions`, `quiz_question_sources`, `quiz_attempts`, `quiz_attempt_answers`
+
+---
+
+## 22. Milestone 2 Implementation Notes (Authentication)
+
+- **Canonical endpoints:** Follows Section 5 (`POST /api/v1/auth/signup`, `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh`, `POST /api/v1/auth/logout`, `GET /api/v1/auth/me`) and Section 12 (`/signup`, `/login`).
+- **Password hashing:** Argon2id (`time_cost=2`, `memory_cost=19456`, `parallelism=1`) with constant-time dummy-hash verification on unknown email login attempts to mitigate timing enumeration.
+- **Token transport & rotation:** Short-lived HS256 access JWT held in browser memory only (`inMemoryAccessToken`); 384-bit opaque refresh token hashed with SHA-256 in `refresh_tokens`, delivered in `HttpOnly`, `SameSite=Strict`, `Path=/api/v1/auth` cookie. Refresh performs atomic single-use marking (`used_at IS NULL AND revoked_at IS NULL`) and revokes the entire `family_id` on reuse or race detection.
+- **CSRF & Origin enforcement:** Cookie-bearing `POST /api/v1/auth/refresh` and `POST /api/v1/auth/logout` validate exact `Origin`/`Referer` against `CORS_ORIGINS` plus a double-submit `studymind_csrf` cookie / `X-CSRF-Token` header.
+- **Rate limiting:** Fixed-window per-IP+route counters persisted in PostgreSQL `rate_limits` for `/signup`, `/login`, and `/refresh`.

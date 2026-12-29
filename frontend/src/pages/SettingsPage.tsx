@@ -1,4 +1,5 @@
-import { RefreshCw, Server, Shield } from 'lucide-react';
+import { LogOut, RefreshCw, Server, Shield } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import {
@@ -13,12 +14,20 @@ import { LoadingState } from '@/components/ui/LoadingState';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { useToast } from '@/components/ui/useToast';
 import { useSystemStatus } from '@/lib/api/system';
+import { useAuth } from '@/lib/auth/useAuth';
 import { formatBytes } from '@/lib/format';
 
 export function SettingsPage() {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
   const { data, isLoading, isError, error, refetch, isFetching, isWakingUp } =
     useSystemStatus();
   const { pushToast } = useToast();
+
+  const handleSignOut = async () => {
+    await logout();
+    navigate('/login', { replace: true });
+  };
 
   const handleRefreshStatus = async () => {
     const result = await refetch();
@@ -111,25 +120,36 @@ export function SettingsPage() {
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <Shield className="h-4 w-4 text-brand-600" aria-hidden="true" />
-                Authentication Foundation (M2)
+                Account &amp; Session
               </CardTitle>
               <CardDescription>
-                Security architecture planned for Milestone 2.
+                Authenticated identity from <code>/api/v1/auth/me</code>.
               </CardDescription>
             </CardHeader>
-            <CardContent className="space-y-2.5 text-sm text-ink-secondary">
-              <p>
-                Authentication controls are intentionally omitted until Milestone 2 rather
-                than exposing incomplete login forms.
-              </p>
-              <ul className="list-disc space-y-1 pl-5 text-xs">
-                <li>Argon2id password hashing on the FastAPI backend.</li>
-                <li>Short-lived access JWT held in memory only (no localStorage).</li>
-                <li>
-                  Rotating opaque refresh token in <code>HttpOnly</code>,{' '}
-                  <code>SameSite=Strict</code> cookie.
-                </li>
-              </ul>
+            <CardContent className="space-y-3 text-sm">
+              <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-2.5">
+                <span className="text-ink-secondary">Email</span>
+                <span className="truncate font-medium text-ink">{user?.email}</span>
+              </div>
+              <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-2.5">
+                <span className="text-ink-secondary">Session Model</span>
+                <Badge variant="success">Rotating Cookie + In-Memory JWT</Badge>
+              </div>
+              <div className="flex items-center justify-between gap-3 pb-1">
+                <span className="text-ink-secondary">User ID</span>
+                <code className="truncate font-mono text-xs text-ink-muted">
+                  {user?.id}
+                </code>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void handleSignOut()}
+                className="mt-2"
+              >
+                <LogOut className="h-4 w-4" aria-hidden="true" />
+                Sign out
+              </Button>
             </CardContent>
           </Card>
 

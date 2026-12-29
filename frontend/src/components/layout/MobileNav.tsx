@@ -1,7 +1,8 @@
-import { X } from 'lucide-react';
+import { LogOut, X } from 'lucide-react';
 import { useEffect } from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/Button';
+import { useAuth } from '@/lib/auth/useAuth';
 import { cn } from '@/lib/cn';
 import { BrandMark } from './BrandMark';
 import { NAV_ITEMS } from './navigation';
@@ -14,6 +15,14 @@ interface MobileNavProps {
 
 export function MobileNav({ open, onClose, milestoneLabel }: MobileNavProps) {
   const location = useLocation();
+  const navigate = useNavigate();
+  const { user, logout } = useAuth();
+
+  const handleLogout = async () => {
+    onClose();
+    await logout();
+    navigate('/login', { replace: true });
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -87,11 +96,29 @@ export function MobileNav({ open, onClose, milestoneLabel }: MobileNavProps) {
           })}
         </nav>
 
-        <div className="border-t border-slate-200 p-4">
-          <p className="text-xs font-semibold text-ink">{milestoneLabel}</p>
-          <p className="mt-0.5 text-xs text-ink-secondary">
-            Authentication, PDF processing, and RAG activate in Milestones 2–8.
-          </p>
+        <div className="space-y-3 border-t border-slate-200 p-4">
+          {user ? (
+            <div className="space-y-2">
+              <p className="truncate text-xs font-medium text-ink" title={user.email}>
+                {user.email}
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void handleLogout()}
+                className="min-h-[40px] w-full justify-start"
+              >
+                <LogOut className="h-4 w-4" aria-hidden="true" />
+                Sign out
+              </Button>
+            </div>
+          ) : null}
+          <div>
+            <p className="text-xs font-semibold text-ink">{milestoneLabel}</p>
+            <p className="mt-0.5 text-xs text-ink-secondary">
+              PDF ingestion, RAG chat, and quizzes activate in Milestones 3–8.
+            </p>
+          </div>
         </div>
       </div>
     </div>

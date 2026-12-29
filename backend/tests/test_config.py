@@ -42,3 +42,11 @@ def test_production_rejects_wildcard_cors_and_debug_mode() -> None:
             debug=True,
             cors_origins=["https://studymind.vercel.app"],
         )
+
+    with pytest.raises(ValidationError, match="COOKIE_SECURE cannot be false"):
+        Settings(
+            environment="production",
+            jwt_secret_key=strong_secret,
+            cookie_secure=False,
+            cors_origins=["https://studymind.vercel.app"],
+        )

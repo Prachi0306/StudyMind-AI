@@ -1,6 +1,13 @@
-"""Product limits and quota policy service (quota reservation enforced in M3+)."""
+"""Product limits and rate-limiting enforcement services."""
+
+import hashlib
+from datetime import UTC, datetime
+
+from sqlalchemy.orm import Session
 
 from app.core.config import Settings
+from app.core.exceptions import RateLimitError
+from app.repositories.rate_limit import RateLimitRepository
 from app.schemas.system import ProductLimitsSchema
 
 
@@ -16,3 +23,29 @@ def read_configured_limits(settings: Settings) -> ProductLimitsSchema:
         daily_quiz_limit=settings.daily_quiz_limit,
         max_quiz_questions=settings.max_quiz_questions,
     )
+
+
+def enforce_auth_rate_limit(
+    db: Session,
+    *,
+    scope: str,
+    client_ip: str,
+    settings: Settings,
+) -> None:
+    """Apply fixed-window rate limiting to authentication endpoints."""
+    window_seconds = settings.auth_rate_limit_window_seconds
+    now_ts = int(datetime.now(UTC).timestamp())
+    bucket_start_ts = now_ts - (now_ts % window_seconds)
+    window_start = datetime.fromtimestamp(bucket_start_ts, tz=UTC)
+    hashed_key = hashlib.sha256(f"{scope}:{client_ip}".encode()).hexdigest()
+
+    repo = RateLimitRepository(db)
+    count = repo.increment_window(hashed_key=hashed_key, window_start=window_start)
+    db.commit()
+
+    if count > settings.auth_rate_limit_max_attempts:
+        retry_after = max(1, (bucket_start_ts + window_seconds) - now_ts)
+        raise RateLimitError(
+            message="Too many authentication attempts. Please wait before trying again.",
+            retry_after=retry_after,
+        )

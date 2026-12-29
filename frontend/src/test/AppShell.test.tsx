@@ -5,13 +5,21 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from '@/App';
 import { ToastProvider } from '@/components/ui/Toast';
-import type { SystemStatus } from '@/lib/api/types';
+import { setAccessToken } from '@/lib/api/client';
+import type { AuthUser, SystemStatus } from '@/lib/api/types';
+import { AuthProvider } from '@/lib/auth/AuthContext';
 import { createAppQueryClient } from '@/lib/queryClient';
+
+const MOCK_USER: AuthUser = {
+  id: '00000000-0000-0000-0000-000000000001',
+  email: 'student@example.edu',
+  created_at: '2026-12-29T10:00:00Z',
+};
 
 const MOCK_STATUS: SystemStatus = {
   service: 'StudyMind AI',
-  version: '0.1.0',
-  milestone: 'M1 Foundation',
+  version: '0.2.0',
+  milestone: 'M2 Authentication',
   environment: 'test',
   database: 'ok',
   limits: {
@@ -25,7 +33,7 @@ const MOCK_STATUS: SystemStatus = {
     max_quiz_questions: 30,
   },
   capabilities: {
-    auth_enabled: false,
+    auth_enabled: true,
     documents_enabled: false,
     chat_enabled: false,
     quizzes_enabled: false,
@@ -34,31 +42,49 @@ const MOCK_STATUS: SystemStatus = {
 };
 
 function renderApp(initialRoute = '/', retry: boolean | number = false) {
+  setAccessToken('test-access-token');
   const queryClient = createAppQueryClient({ retry });
   return render(
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
-        <MemoryRouter initialEntries={[initialRoute]}>
-          <AppRoutes />
-        </MemoryRouter>
+        <AuthProvider>
+          <MemoryRouter initialEntries={[initialRoute]}>
+            <AppRoutes />
+          </MemoryRouter>
+        </AuthProvider>
       </ToastProvider>
     </QueryClientProvider>
   );
 }
 
+function mockAuthenticatedApi(options?: { systemOffline?: boolean }) {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    if (url.includes('/v1/auth/me')) {
+      return new Response(JSON.stringify(MOCK_USER), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    if (options?.systemOffline) {
+      throw new TypeError('Failed to fetch');
+    }
+    return new Response(JSON.stringify(MOCK_STATUS), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  });
+}
+
 describe('AppShell & Navigation', () => {
   afterEach(() => {
+    setAccessToken(null);
     vi.restoreAllMocks();
   });
 
-  it('renders connected API badge and navigates between all primary sections', async () => {
+  it('renders connected API badge, signed-in user, and navigates between all primary sections', async () => {
     const user = userEvent.setup();
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
-      new Response(JSON.stringify(MOCK_STATUS), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      })
-    );
+    mockAuthenticatedApi();
 
     renderApp('/');
 
@@ -66,6 +92,7 @@ describe('AppShell & Navigation', () => {
       await screen.findByRole('heading', { name: 'Welcome to StudyMind AI' })
     ).toBeInTheDocument();
     expect(await screen.findByText('API Connected')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /student@example\.edu/i })).toBeInTheDocument();
 
     await user.click(screen.getByRole('link', { name: 'My Documents' }));
     expect(
@@ -95,15 +122,10 @@ describe('AppShell & Navigation', () => {
 
   it('opens and closes responsive mobile navigation drawer', async () => {
     const user = userEvent.setup();
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
-      new Response(JSON.stringify(MOCK_STATUS), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      })
-    );
+    mockAuthenticatedApi();
 
     renderApp('/');
-    const menuBtn = screen.getByRole('button', { name: 'Open navigation menu' });
+    const menuBtn = await screen.findByRole('button', { name: 'Open navigation menu' });
     await user.click(menuBtn);
 
     const drawer = screen.getByRole('dialog', { name: 'Mobile navigation' });
@@ -115,8 +137,8 @@ describe('AppShell & Navigation', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('shows honest error state when backend is offline', async () => {
-    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'));
+  it('shows honest error state when backend system endpoint is offline', async () => {
+    mockAuthenticatedApi({ systemOffline: true });
 
     renderApp('/');
     expect(

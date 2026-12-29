@@ -4,12 +4,14 @@ import {
   apiRequest,
   coordinateTokenRefresh,
   getAccessToken,
+  registerAuthHandlers,
   setAccessToken,
 } from '@/lib/api/client';
 
 describe('API Client', () => {
   afterEach(() => {
     setAccessToken(null);
+    document.cookie = 'studymind_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/';
     vi.restoreAllMocks();
     vi.useRealTimers();
   });
@@ -106,6 +108,57 @@ describe('API Client', () => {
     expect(refreshFn).toHaveBeenCalledTimes(1);
     expect(a).toBe('new-access-token');
     expect(b).toBe('new-access-token');
+  });
+
+  it('refreshes once on 401 and retries original request with new token', async () => {
+    setAccessToken('expired-token');
+    const onAuthFailure = vi.fn();
+    registerAuthHandlers({
+      onRefresh: async () => {
+        setAccessToken('fresh-token');
+        return 'fresh-token';
+      },
+      onAuthFailure,
+    });
+
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: { code: 'unauthorized', message: 'Expired token', details: {} },
+          }),
+          { status: 401, headers: { 'content-type': 'application/json' } }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: 'u1', email: 'student@example.edu' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      );
+
+    const user = await apiRequest<{ id: string; email: string }>('/v1/auth/me');
+    expect(user.email).toBe('student@example.edu');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(onAuthFailure).not.toHaveBeenCalled();
+
+    const retryHeaders = new Headers(fetchMock.mock.calls[1]?.[1]?.headers);
+    expect(retryHeaders.get('Authorization')).toBe('Bearer fresh-token');
+  });
+
+  it('attaches X-CSRF-Token from studymind_csrf cookie on POST requests', async () => {
+    document.cookie = 'studymind_csrf=csrf-abc-123; path=/';
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ status: 'logged_out' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    );
+
+    await apiRequest('/v1/auth/logout', { method: 'POST', skipAuthRefresh: true });
+    const headers = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
+    expect(headers.get('X-CSRF-Token')).toBe('csrf-abc-123');
   });
 });
 

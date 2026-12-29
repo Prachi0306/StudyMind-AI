@@ -21,9 +21,11 @@ import { ErrorState } from '@/components/ui/ErrorState';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { useSystemStatus } from '@/lib/api/system';
+import { useAuth } from '@/lib/auth/useAuth';
 import { formatBytes } from '@/lib/format';
 
 export function DashboardPage() {
+  const { user } = useAuth();
   const { data, isLoading, isError, error, refetch, isWakingUp } = useSystemStatus();
 
   const maxSizeLabel = data ? formatBytes(data.limits.max_upload_bytes) : '10 MB';
@@ -34,8 +36,12 @@ export function DashboardPage() {
     <div className="space-y-6">
       <PageHeader
         title="Welcome to StudyMind AI"
-        description="Your workspace for grounded PDF Q&A, page-level citations, and targeted MCQ practice."
-        badge={<Badge variant="brand">{data?.milestone ?? 'M1 Foundation'}</Badge>}
+        description={
+          user
+            ? `Signed in as ${user.email}. Grounded PDF Q&A, page-level citations, and MCQ practice.`
+            : 'Your workspace for grounded PDF Q&A, page-level citations, and targeted MCQ practice.'
+        }
+        badge={<Badge variant="brand">{data?.milestone ?? 'M2 Authentication'}</Badge>}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Link to="/documents">
@@ -212,19 +218,19 @@ export function DashboardPage() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-brand-600" aria-hidden="true" />
-              Milestone 1 Status
+              Milestone 2 Status
             </CardTitle>
-            <CardDescription>Honest foundation scope</CardDescription>
+            <CardDescription>Verified foundation &amp; authentication</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3 text-xs text-ink-secondary">
             <p className="leading-relaxed">
-              This release establishes the responsive application shell, FastAPI backend,
-              PostgreSQL ownership schema, and health endpoints.
+              This release adds Argon2id accounts, in-memory JWTs, rotating refresh
+              cookies, and protected routes on top of the M1 foundation.
             </p>
             <ul className="space-y-1.5 text-ink">
               <li className="flex items-center justify-between">
                 <span>Auth &amp; sessions</span>
-                <Badge variant="neutral">M2</Badge>
+                <Badge variant="success">Active</Badge>
               </li>
               <li className="flex items-center justify-between">
                 <span>PDF upload &amp; ingestion</span>

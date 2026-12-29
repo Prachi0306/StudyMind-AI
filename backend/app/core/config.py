@@ -22,8 +22,8 @@ class Settings(BaseSettings):
 
     # Application
     app_name: str = "StudyMind AI"
-    app_version: str = "0.1.0"
-    milestone: str = "M1 Foundation"
+    app_version: str = "0.2.0"
+    milestone: str = "M2 Authentication"
     environment: Literal["development", "test", "staging", "production"] = "development"
     debug: bool = False
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
@@ -40,10 +40,17 @@ class Settings(BaseSettings):
     # Security & HTTP
     jwt_secret_key: str = Field(default=DEFAULT_DEV_JWT_SECRET, min_length=32)
     jwt_algorithm: Literal["HS256"] = "HS256"
+    jwt_issuer: str = "studymind-ai"
+    jwt_audience: str = "studymind-ai-api"
     access_token_expire_minutes: int = Field(default=15, ge=5, le=60)
     refresh_token_expire_days: int = Field(default=14, ge=1, le=30)
+    refresh_cookie_name: str = "studymind_refresh"
+    csrf_cookie_name: str = "studymind_csrf"
+    cookie_secure: bool | None = None
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
     trusted_proxy_count: int = Field(default=1, ge=0, le=5)
+    auth_rate_limit_max_attempts: int = Field(default=15, ge=1, le=500)
+    auth_rate_limit_window_seconds: int = Field(default=60, ge=10, le=3600)
 
     # V1 Product Limits & Cost Controls (PRD Section 6 & Architecture Section 16)
     ai_enabled: bool = False
@@ -80,6 +87,13 @@ class Settings(BaseSettings):
             return [str(item).strip() for item in value if str(item).strip()]
         raise ValueError("CORS_ORIGINS must be a list or comma-separated string")
 
+    @property
+    def effective_cookie_secure(self) -> bool:
+        """Enforce Secure cookies in staging/production unless explicitly configured."""
+        if self.cookie_secure is not None:
+            return self.cookie_secure
+        return self.environment in {"staging", "production"}
+
     @model_validator(mode="after")
     def validate_non_local_security(self) -> "Settings":
         """Reject unsafe development defaults when deployed to staging or production."""
@@ -90,6 +104,8 @@ class Settings(BaseSettings):
                 raise ValueError("DEBUG must be false in staging/production")
             if "*" in self.cors_origins:
                 raise ValueError("Wildcard CORS origin is not allowed in staging/production")
+            if self.cookie_secure is False:
+                raise ValueError("COOKIE_SECURE cannot be false in staging/production")
         return self
 
 

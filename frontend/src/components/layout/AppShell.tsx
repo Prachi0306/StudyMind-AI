@@ -1,18 +1,19 @@
 import { useState, type ReactNode } from 'react';
+import { Outlet } from 'react-router-dom';
 import { useSystemStatus } from '@/lib/api/system';
 import { MobileNav } from './MobileNav';
 import { Sidebar } from './Sidebar';
 import { TopHeader } from './TopHeader';
 
 interface AppShellProps {
-  children: ReactNode;
+  children?: ReactNode;
 }
 
 export function AppShell({ children }: AppShellProps) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const { data, isLoading, isError, isWakingUp } = useSystemStatus();
 
-  const milestoneLabel = data?.milestone ?? 'M1 Foundation';
+  const milestoneLabel = data?.milestone ?? 'M2 Authentication';
   const isConnected = Boolean(data) && !isError;
 
   return (
@@ -41,7 +42,7 @@ export function AppShell({ children }: AppShellProps) {
         />
 
         <main id="main-content" className="flex-1 px-4 py-6 sm:px-6 lg:px-8">
-          <div className="mx-auto w-full max-w-6xl">{children}</div>
+          <div className="mx-auto w-full max-w-6xl">{children ?? <Outlet />}</div>
         </main>
       </div>
     </div>

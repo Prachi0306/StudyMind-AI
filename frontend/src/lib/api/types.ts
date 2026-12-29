@@ -6,6 +6,33 @@ export interface ApiErrorEnvelope {
   };
 }
 
+export interface AuthUser {
+  id: string;
+  email: string;
+  created_at: string;
+}
+
+export interface AuthSession {
+  access_token: string;
+  token_type: 'bearer';
+  expires_in: number;
+  user: AuthUser;
+}
+
+export interface LoginPayload {
+  email: string;
+  password: string;
+}
+
+export interface SignupPayload {
+  email: string;
+  password: string;
+}
+
+export interface LogoutResponse {
+  status: 'logged_out';
+}
+
 export interface ProductLimits {
   max_upload_bytes: number;
   max_pdf_pages: number;

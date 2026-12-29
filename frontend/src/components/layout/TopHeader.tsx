@@ -1,8 +1,9 @@
-import { ChevronDown, Menu, ShieldCheck, UserCircle2 } from 'lucide-react';
+import { ChevronDown, LogOut, Menu, Settings, UserCircle2 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { DropdownMenu } from '@/components/ui/DropdownMenu';
+import { useAuth } from '@/lib/auth/useAuth';
 import { NAV_ITEMS } from './navigation';
 
 interface TopHeaderProps {
@@ -22,6 +23,12 @@ export function TopHeader({
 }: TopHeaderProps) {
   const location = useLocation();
   const navigate = useNavigate();
+  const { user, logout } = useAuth();
+
+  const handleLogout = async () => {
+    await logout();
+    navigate('/login', { replace: true });
+  };
 
   const currentItem = NAV_ITEMS.find((item) =>
     item.matchPrefix
@@ -85,33 +92,43 @@ export function TopHeader({
         )}
 
         <DropdownMenu
-          label="Account preview menu"
+          label="Account menu"
           trigger={({ open, toggle }) => (
             <button
               type="button"
               onClick={toggle}
               aria-expanded={open}
               aria-haspopup="menu"
-              className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-200 bg-surface px-2.5 text-sm font-medium text-ink transition-colors hover:bg-slate-50"
+              className="inline-flex h-9 max-w-[200px] items-center gap-2 rounded-lg border border-slate-200 bg-surface px-2.5 text-sm font-medium text-ink transition-colors hover:bg-slate-50"
             >
-              <UserCircle2 className="h-4 w-4 text-ink-muted" aria-hidden="true" />
-              <span className="hidden sm:inline">Student Preview</span>
-              <ChevronDown className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
+              <UserCircle2 className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+              <span className="hidden truncate sm:inline">
+                {user?.email ?? 'Account'}
+              </span>
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-hidden="true" />
             </button>
           )}
           items={[
             {
-              id: 'auth-status',
-              label: 'Authentication (M2)',
-              description: 'Argon2id + HttpOnly refresh tokens activate in Milestone 2.',
-              icon: <ShieldCheck className="h-4 w-4" />,
+              id: 'account-identity',
+              label: user?.email ?? 'Signed in',
+              description: 'Active session (in-memory JWT + rotating cookie)',
+              icon: <UserCircle2 className="h-4 w-4" />,
               disabled: true,
             },
             {
               id: 'settings-link',
-              label: 'Workspace & Limits',
-              description: 'Inspect V1 limits and backend health.',
+              label: 'Account & Limits',
+              description: 'Inspect session details, V1 limits, and API health.',
+              icon: <Settings className="h-4 w-4" />,
               onSelect: () => navigate('/settings'),
+            },
+            {
+              id: 'logout-action',
+              label: 'Sign out',
+              description: 'Revoke session and clear cookies.',
+              icon: <LogOut className="h-4 w-4" />,
+              onSelect: () => void handleLogout(),
             },
           ]}
         />

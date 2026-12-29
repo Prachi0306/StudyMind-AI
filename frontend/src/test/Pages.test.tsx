@@ -5,13 +5,21 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from '@/App';
 import { ToastProvider } from '@/components/ui/Toast';
-import type { SystemStatus } from '@/lib/api/types';
+import { setAccessToken } from '@/lib/api/client';
+import type { AuthUser, SystemStatus } from '@/lib/api/types';
+import { AuthProvider } from '@/lib/auth/AuthContext';
 import { createAppQueryClient } from '@/lib/queryClient';
+
+const MOCK_USER: AuthUser = {
+  id: '00000000-0000-0000-0000-000000000001',
+  email: 'student@example.edu',
+  created_at: '2026-12-29T10:00:00Z',
+};
 
 const MOCK_STATUS: SystemStatus = {
   service: 'StudyMind AI',
-  version: '0.1.0',
-  milestone: 'M1 Foundation',
+  version: '0.2.0',
+  milestone: 'M2 Authentication',
   environment: 'test',
   database: 'ok',
   limits: {
@@ -25,7 +33,7 @@ const MOCK_STATUS: SystemStatus = {
     max_quiz_questions: 30,
   },
   capabilities: {
-    auth_enabled: false,
+    auth_enabled: true,
     documents_enabled: false,
     chat_enabled: false,
     quizzes_enabled: false,
@@ -34,27 +42,38 @@ const MOCK_STATUS: SystemStatus = {
 };
 
 function renderRoute(route: string) {
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
-    new Response(JSON.stringify(MOCK_STATUS), {
+  setAccessToken('test-access-token');
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    if (url.includes('/v1/auth/me')) {
+      return new Response(JSON.stringify(MOCK_USER), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify(MOCK_STATUS), {
       status: 200,
       headers: { 'content-type': 'application/json' },
-    })
-  );
+    });
+  });
 
   const queryClient = createAppQueryClient({ retry: false });
   return render(
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
-        <MemoryRouter initialEntries={[route]}>
-          <AppRoutes />
-        </MemoryRouter>
+        <AuthProvider>
+          <MemoryRouter initialEntries={[route]}>
+            <AppRoutes />
+          </MemoryRouter>
+        </AuthProvider>
       </ToastProvider>
     </QueryClientProvider>
   );
 }
 
-describe('Page behaviors and honest M1 boundaries', () => {
+describe('Page behaviors and honest M1/M2 boundaries', () => {
   afterEach(() => {
+    setAccessToken(null);
     vi.restoreAllMocks();
   });
 
@@ -79,7 +98,7 @@ describe('Page behaviors and honest M1 boundaries', () => {
     ).toBeInTheDocument();
   });
 
-  it('ChatWorkspacePage updates character count, opens citation view, and keeps Send disabled in M1', async () => {
+  it('ChatWorkspacePage updates character count, opens citation view, and keeps Send disabled in M2', async () => {
     const user = userEvent.setup();
     renderRoute('/chat/new');
 
@@ -110,12 +129,13 @@ describe('Page behaviors and honest M1 boundaries', () => {
     expect(screen.getByRole('button', { name: 'Generate Quiz (M8)' })).toBeDisabled();
   });
 
-  it('SettingsPage displays live server limits and refreshes connectivity status', async () => {
+  it('SettingsPage displays live server limits, account session info, and refreshes status', async () => {
     const user = userEvent.setup();
     renderRoute('/settings');
 
     expect(await screen.findByText('100 pages')).toBeInTheDocument();
     expect(screen.getByText('30 / day')).toBeInTheDocument();
+    expect(screen.getByText('Rotating Cookie + In-Memory JWT')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Refresh Status' }));
     expect(await screen.findByText('Backend status refreshed')).toBeInTheDocument();

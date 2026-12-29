@@ -21,11 +21,14 @@ export interface RequestOptions extends Omit<RequestInit, 'body'> {
   body?: unknown;
   onColdStart?: () => void;
   coldStartDelayMs?: number;
+  skipAuthRefresh?: boolean;
 }
 
-// M2 readiness: keep access token strictly in memory (never localStorage/sessionStorage).
+// Keep access token strictly in memory (never localStorage/sessionStorage).
 let inMemoryAccessToken: string | null = null;
 let refreshPromise: Promise<string | null> | null = null;
+let refreshHandler: (() => Promise<string | null>) | null = null;
+let authFailureHandler: (() => void) | null = null;
 
 export function setAccessToken(token: string | null): void {
   inMemoryAccessToken = token;
@@ -33,6 +36,29 @@ export function setAccessToken(token: string | null): void {
 
 export function getAccessToken(): string | null {
   return inMemoryAccessToken;
+}
+
+export function registerAuthHandlers(handlers: {
+  onRefresh: () => Promise<string | null>;
+  onAuthFailure: () => void;
+}): void {
+  refreshHandler = handlers.onRefresh;
+  authFailureHandler = handlers.onAuthFailure;
+}
+
+export function getCookieValue(name: string): string | null {
+  if (typeof document === 'undefined' || !document.cookie) {
+    return null;
+  }
+  const encodedPrefix = `${encodeURIComponent(name)}=`;
+  const parts = document.cookie.split(';');
+  for (const part of parts) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith(encodedPrefix)) {
+      return decodeURIComponent(trimmed.slice(encodedPrefix.length));
+    }
+  }
+  return null;
 }
 
 export function getApiBaseUrl(): string {
@@ -44,7 +70,7 @@ export function getApiBaseUrl(): string {
 }
 
 /**
- * Coordinates refresh calls so concurrent 401 responses share one refresh request (M2).
+ * Coordinates refresh calls so concurrent 401 responses share one refresh request.
  */
 export async function coordinateTokenRefresh(
   refreshFn: () => Promise<string | null>
@@ -57,12 +83,17 @@ export async function coordinateTokenRefresh(
   return refreshPromise;
 }
 
-export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+export async function apiRequest<T>(
+  path: string,
+  options: RequestOptions = {},
+  hasRetried = false
+): Promise<T> {
   const {
     body,
     headers: customHeaders,
     onColdStart,
     coldStartDelayMs = 2500,
+    skipAuthRefresh = false,
     ...fetchOptions
   } = options;
 
@@ -76,6 +107,14 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   }
   if (inMemoryAccessToken && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${inMemoryAccessToken}`);
+  }
+
+  const method = (fetchOptions.method || 'GET').toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD' && !headers.has('X-CSRF-Token')) {
+    const csrfToken = getCookieValue('studymind_csrf');
+    if (csrfToken) {
+      headers.set('X-CSRF-Token', csrfToken);
+    }
   }
 
   let coldStartTimer: ReturnType<typeof setTimeout> | undefined;
@@ -105,6 +144,26 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     if (coldStartTimer !== undefined) {
       clearTimeout(coldStartTimer);
     }
+  }
+
+  if (
+    response.status === 401 &&
+    !hasRetried &&
+    !skipAuthRefresh &&
+    refreshHandler !== null
+  ) {
+    const nextToken = await coordinateTokenRefresh(refreshHandler);
+    if (nextToken) {
+      const retryHeaders = new Headers(customHeaders);
+      retryHeaders.set('Authorization', `Bearer ${nextToken}`);
+      return apiRequest<T>(
+        path,
+        { ...options, headers: retryHeaders },
+        true
+      );
+    }
+    setAccessToken(null);
+    authFailureHandler?.();
   }
 
   const contentType = response.headers.get('content-type') || '';
