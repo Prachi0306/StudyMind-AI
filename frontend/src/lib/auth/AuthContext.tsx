@@ -140,6 +140,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setExplicitLogout(true);
     try {
       await logoutRequest();
+    } catch {
+      // Even if network/revocation fails transiently, clear client session immediately.
     } finally {
       setAccessToken(null);
       setUser(null);

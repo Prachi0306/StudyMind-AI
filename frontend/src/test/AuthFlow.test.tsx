@@ -253,4 +253,38 @@ describe('Authentication UI, Protected Routes, Session Restore, and Logout', () 
     ).toBeInTheDocument();
     expect(getAccessToken()).toBeNull();
   });
+
+  it('clears local auth state on logout even when backend logout request fails', async () => {
+    const user = userEvent.setup();
+    setAccessToken('jwt-access-123');
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/v1/auth/me')) {
+        return new Response(JSON.stringify(MOCK_USER), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.includes('/v1/auth/logout')) {
+        throw new TypeError('Network failure');
+      }
+      return new Response(JSON.stringify(MOCK_STATUS), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+
+    renderWithAuth('/');
+    const menuTrigger = await screen.findByRole('button', {
+      name: /alice@university\.edu/i,
+    });
+    await user.click(menuTrigger);
+    await user.click(screen.getByRole('menuitem', { name: /Sign out/i }));
+
+    expect(
+      await screen.findByRole('heading', { name: 'Sign in to StudyMind AI' })
+    ).toBeInTheDocument();
+    expect(getAccessToken()).toBeNull();
+  });
 });

@@ -438,3 +438,138 @@ def test_user_identity_is_derived_from_jwt_and_isolated_between_users(
     assert me_a.status_code == 200
     assert me_a.json()["email"] == "user-a@example.edu"
     assert me_a.json()["id"] != user_b_id
+
+
+def test_jwt_rejects_alg_none_wrong_issuer_audience_and_type(
+    app_client: tuple[FastAPI, TestClient],
+    test_settings: Settings,
+) -> None:
+    _, client = app_client
+    signup_data = _signup_user(client, email="claims@example.edu")
+    user_id = str(signup_data["user"]["id"])  # type: ignore[index]
+    now = datetime.now(UTC)
+
+    # alg=none
+    none_alg_token = jwt.encode(
+        {
+            "sub": user_id,
+            "iss": test_settings.jwt_issuer,
+            "aud": test_settings.jwt_audience,
+            "iat": int(now.timestamp()),
+            "exp": int((now + timedelta(minutes=5)).timestamp()),
+            "typ": "access",
+        },
+        None,
+        algorithm="none",
+    )
+    assert (
+        client.get(
+            "/api/v1/auth/me", headers={"Authorization": f"Bearer {none_alg_token}"}
+        ).status_code
+        == 401
+    )
+
+    for overrides in (
+        {"iss": "evil-issuer"},
+        {"aud": "other-service"},
+        {"typ": "refresh"},
+    ):
+        claims = {
+            "sub": user_id,
+            "jti": str(uuid.uuid4()),
+            "iss": test_settings.jwt_issuer,
+            "aud": test_settings.jwt_audience,
+            "iat": int(now.timestamp()),
+            "exp": int((now + timedelta(minutes=5)).timestamp()),
+            "typ": "access",
+            **overrides,
+        }
+        bad_token = jwt.encode(claims, test_settings.jwt_secret_key, algorithm="HS256")
+        assert (
+            client.get(
+                "/api/v1/auth/me", headers={"Authorization": f"Bearer {bad_token}"}
+            ).status_code
+            == 401
+        )
+
+
+def test_refresh_rejects_when_family_expires_at_exceeded(
+    app_client: tuple[FastAPI, TestClient],
+    db_session: Session,
+) -> None:
+    _, client = app_client
+    _signup_user(client, email="family-cap@example.edu")
+    raw = client.cookies.get("studymind_refresh")
+    assert raw is not None
+    row = db_session.scalar(
+        select(RefreshToken).where(RefreshToken.token_hash == hash_refresh_token(raw))
+    )
+    assert row is not None
+    row.family_expires_at = datetime.now(UTC) - timedelta(seconds=5)
+    db_session.commit()
+
+    res = client.post("/api/v1/auth/refresh", headers=_csrf_headers(client))
+    assert res.status_code == 401
+
+
+def test_forwarded_ip_spoofing_does_not_bypass_rate_limit(
+    test_settings: Settings,
+    db_session: Session,
+) -> None:
+    strict_settings = test_settings.model_copy(
+        update={
+            "auth_rate_limit_max_attempts": 2,
+            "auth_rate_limit_window_seconds": 60,
+            "trusted_proxy_count": 1,
+        }
+    )
+    from app.db.session import get_db
+    from app.main import create_app
+
+    app = create_app(strict_settings)
+    app.dependency_overrides[get_db] = lambda: db_session
+
+    with TestClient(app) as client:
+        # Attacker varies leftmost spoofed X-Forwarded-For while rightmost trusted hop is fixed
+        r1 = client.post(
+            "/api/v1/auth/login",
+            json={"email": "nobody@example.edu", "password": "BadPassword1"},
+            headers={"X-Forwarded-For": "198.51.100.1, 203.0.113.9"},
+        )
+        r2 = client.post(
+            "/api/v1/auth/login",
+            json={"email": "nobody@example.edu", "password": "BadPassword1"},
+            headers={"X-Forwarded-For": "198.51.100.2, 203.0.113.9"},
+        )
+        r3 = client.post(
+            "/api/v1/auth/login",
+            json={"email": "nobody@example.edu", "password": "BadPassword1"},
+            headers={"X-Forwarded-For": "198.51.100.3, 203.0.113.9"},
+        )
+
+    assert r1.status_code == 401
+    assert r2.status_code == 401
+    assert r3.status_code == 429
+
+
+def test_secure_cookie_flag_set_when_cookie_secure_enabled(
+    test_settings: Settings,
+    db_session: Session,
+) -> None:
+    secure_settings = test_settings.model_copy(update={"cookie_secure": True})
+    from app.db.session import get_db
+    from app.main import create_app
+
+    app = create_app(secure_settings)
+    app.dependency_overrides[get_db] = lambda: db_session
+
+    with TestClient(app) as client:
+        res = client.post(
+            "/api/v1/auth/signup",
+            json={"email": "secure-cookie@example.edu", "password": VALID_PASSWORD},
+        )
+
+    assert res.status_code == 201
+    set_cookies = res.headers.get_list("set-cookie")
+    refresh_header = next(h for h in set_cookies if h.startswith("studymind_refresh="))
+    assert "; secure" in refresh_header.lower()

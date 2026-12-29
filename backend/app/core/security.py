@@ -1,6 +1,7 @@
 """Password hashing, JWT lifecycle, opaque token hashing, CSRF/Origin checks, and HTTP security."""
 
 import hashlib
+import ipaddress
 import logging
 import re
 import secrets
@@ -141,13 +142,17 @@ def verify_origin_and_csrf(request: Request, settings: Settings) -> None:
 
 
 def extract_client_ip(request: Request, trusted_proxy_count: int) -> str:
-    """Extract client IP safely using trusted rightmost proxy hops."""
+    """Extract and validate client IP safely using trusted rightmost proxy hops."""
     forwarded_for = request.headers.get("X-Forwarded-For")
     if forwarded_for and trusted_proxy_count > 0:
         hops = [part.strip() for part in forwarded_for.split(",") if part.strip()]
         if hops:
             index = max(0, len(hops) - trusted_proxy_count)
-            return hops[index]
+            candidate = hops[index]
+            try:
+                return str(ipaddress.ip_address(candidate))
+            except ValueError:
+                pass
     if request.client and request.client.host:
         return request.client.host
     return "unknown"
