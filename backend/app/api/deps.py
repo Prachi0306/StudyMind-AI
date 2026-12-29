@@ -11,8 +11,14 @@ from app.core.exceptions import UnauthorizedError
 from app.core.security import decode_access_token
 from app.db.session import get_db
 from app.models.user import User
+from app.providers.embeddings.base import EmbeddingProvider
+from app.providers.embeddings.dev import build_embedding_provider
+from app.providers.llm.base import LLMProvider
+from app.providers.llm.dev import build_llm_provider
 from app.providers.storage.base import StorageProvider
 from app.providers.storage.dev import build_storage_provider
+from app.providers.vectors.base import VectorStoreProvider
+from app.providers.vectors.dev import build_vector_provider
 from app.repositories.user import UserRepository
 
 
@@ -54,5 +60,32 @@ def get_storage_provider(request: Request, settings: SettingsDep) -> StorageProv
     return build_storage_provider(settings)
 
 
+def get_vector_provider(request: Request, settings: SettingsDep) -> VectorStoreProvider:
+    """Resolve vector store provider from app.state override (tests) or settings."""
+    override = getattr(request.app.state, "vector_provider", None)
+    if override is not None:
+        return override  # type: ignore[no-any-return]
+    return build_vector_provider(settings)
+
+
+def get_embedding_provider(request: Request, settings: SettingsDep) -> EmbeddingProvider:
+    """Resolve embedding provider from app.state override (tests) or settings."""
+    override = getattr(request.app.state, "embedding_provider", None)
+    if override is not None:
+        return override  # type: ignore[no-any-return]
+    return build_embedding_provider(settings)
+
+
+def get_llm_provider(request: Request, settings: SettingsDep) -> LLMProvider:
+    """Resolve LLM provider from app.state override (tests) or settings."""
+    override = getattr(request.app.state, "llm_provider", None)
+    if override is not None:
+        return override  # type: ignore[no-any-return]
+    return build_llm_provider(settings)
+
+
 CurrentUserDep = Annotated[User, Depends(get_current_user)]
 StorageProviderDep = Annotated[StorageProvider, Depends(get_storage_provider)]
+VectorStoreProviderDep = Annotated[VectorStoreProvider, Depends(get_vector_provider)]
+EmbeddingProviderDep = Annotated[EmbeddingProvider, Depends(get_embedding_provider)]
+LLMProviderDep = Annotated[LLMProvider, Depends(get_llm_provider)]

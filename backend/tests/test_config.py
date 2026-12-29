@@ -50,3 +50,11 @@ def test_production_rejects_wildcard_cors_and_debug_mode() -> None:
             cookie_secure=False,
             cors_origins=["https://studymind.vercel.app"],
         )
+
+    with pytest.raises(ValidationError, match="dev_grounded LLM provider"):
+        Settings(
+            environment="production",
+            jwt_secret_key=strong_secret,
+            llm_provider="dev_grounded",
+            cors_origins=["https://studymind.vercel.app"],
+        )

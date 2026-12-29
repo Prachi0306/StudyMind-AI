@@ -186,6 +186,65 @@ export async function apiRequest<T>(
   return parsed as T;
 }
 
+export async function fetchAuthorizedBlob(
+  path: string,
+  options: { signal?: AbortSignal } = {},
+  hasRetried = false
+): Promise<Blob> {
+  const baseUrl = getApiBaseUrl();
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const url = `${baseUrl}${normalizedPath}`;
+
+  const headers = new Headers();
+  if (inMemoryAccessToken) {
+    headers.set('Authorization', `Bearer ${inMemoryAccessToken}`);
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: 'GET',
+      credentials: 'include',
+      headers,
+      signal: options.signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+    throw new ApiClientError(
+      'Unable to load the requested PDF file from the backend service.',
+      { status: 0, code: 'network_error' }
+    );
+  }
+
+  if (response.status === 401 && !hasRetried && refreshHandler !== null) {
+    const nextToken = await coordinateTokenRefresh(refreshHandler);
+    if (nextToken) {
+      return fetchAuthorizedBlob(path, options, true);
+    }
+    setAccessToken(null);
+    authFailureHandler?.();
+  }
+
+  if (!response.ok) {
+    const isJson = (response.headers.get('content-type') || '').includes('application/json');
+    const parsed = (isJson ? await response.json().catch(() => null) : null) as
+      | Partial<ApiErrorEnvelope>
+      | null;
+    throw new ApiClientError(
+      parsed?.error?.message || `Unable to open PDF (status ${response.status}).`,
+      {
+        status: response.status,
+        code: parsed?.error?.code || `http_${response.status}`,
+        details: parsed?.error?.details ?? {},
+      }
+    );
+  }
+
+  return response.blob();
+}
+
 export function uploadFormDataWithProgress<T>(
   path: string,
   formData: FormData,

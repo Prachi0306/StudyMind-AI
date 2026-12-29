@@ -52,7 +52,7 @@ def get_system_status(settings: Settings, db: Session) -> SystemStatusResponse:
         capabilities=MilestoneCapabilitiesSchema(
             auth_enabled=True,
             documents_enabled=True,
-            chat_enabled=False,
+            chat_enabled=True,
             quizzes_enabled=False,
             ai_enabled=settings.ai_enabled,
         ),

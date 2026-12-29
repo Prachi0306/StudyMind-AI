@@ -22,8 +22,8 @@ class Settings(BaseSettings):
 
     # Application
     app_name: str = "StudyMind AI"
-    app_version: str = "0.3.0"
-    milestone: str = "M3 PDF Upload & Processing"
+    app_version: str = "0.4.0"
+    milestone: str = "M4 Chat over PDFs (RAG)"
     environment: Literal["development", "test", "staging", "production"] = "development"
     debug: bool = False
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
@@ -102,7 +102,21 @@ class Settings(BaseSettings):
     embedding_batch_size: int = Field(default=16, ge=1, le=64)
     embedding_timeout_seconds: float = Field(default=30.0, ge=5.0, le=120.0)
 
-    llm_provider: str = "noop"
+    # LLM & RAG Controls
+    llm_provider: Literal["noop", "openai_compatible", "dev_grounded"] = "noop"
+    llm_api_base_url: str = "https://api.openai.com/v1"
+    llm_api_key: str = ""
+    llm_model_name: str = ""
+    llm_timeout_seconds: float = Field(default=30.0, ge=5.0, le=120.0)
+    llm_max_output_tokens: int = Field(default=800, ge=128, le=4096)
+
+    rag_top_k_chunks: int = Field(default=8, ge=1, le=20)
+    rag_search_limit: int = Field(default=16, ge=1, le=40)
+    rag_min_similarity_score: float = Field(default=0.15, ge=-1.0, le=1.0)
+    rag_max_context_chars: int = Field(default=12000, ge=1000, le=40000)
+    rag_max_citations: int = Field(default=5, ge=1, le=10)
+    chat_rate_limit_max_attempts: int = Field(default=30, ge=1, le=500)
+    chat_rate_limit_window_seconds: int = Field(default=60, ge=10, le=3600)
 
     @field_validator("cors_origins", mode="before")
     @classmethod
@@ -169,6 +183,10 @@ class Settings(BaseSettings):
             if self.embedding_provider == "dev_deterministic":
                 raise ValueError(
                     "dev_deterministic embeddings are forbidden in staging/production"
+                )
+            if self.llm_provider == "dev_grounded":
+                raise ValueError(
+                    "dev_grounded LLM provider is forbidden in staging/production"
                 )
         return self
 

@@ -1,5 +1,7 @@
 import {
   AlertTriangle,
+  ArrowLeft,
+  BookOpen,
   CheckCircle2,
   FileText,
   FileUp,
@@ -10,6 +12,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { PdfSourceViewer } from '@/components/chat/PdfSourceViewer';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import {
@@ -68,9 +72,16 @@ function renderStatusBadge(status: DocumentStatus) {
 }
 
 export function DocumentsPage() {
+  const { id: selectedDocId } = useParams<{ id?: string }>();
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
   const { data: systemData } = useSystemStatus();
   const { pushToast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const requestedPageRaw = Number.parseInt(searchParams.get('page') ?? '1', 10);
+  const requestedPage =
+    Number.isFinite(requestedPageRaw) && requestedPageRaw >= 1 ? requestedPageRaw : 1;
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -444,6 +455,19 @@ export function DocumentsPage() {
                   </div>
 
                   <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    {doc.status === 'ready' ? (
+                      <Link to={`/documents/${doc.id}?page=1`}>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          aria-label={`View ${doc.title}`}
+                        >
+                          <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                          View PDF
+                        </Button>
+                      </Link>
+                    ) : null}
+
                     {doc.status === 'failed' ? (
                       <Button
                         variant="outline"
@@ -539,6 +563,41 @@ export function DocumentsPage() {
           </Button>
         </div>
       </Dialog>
+
+      {selectedDocId ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Document PDF viewer"
+          className="fixed inset-0 z-50 flex flex-col bg-surface"
+        >
+          <div className="flex h-16 items-center justify-between border-b border-slate-200 px-4 sm:px-6">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => navigate('/documents')}
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              Back to My Documents
+            </Button>
+            <Badge variant="brand">Page {requestedPage}</Badge>
+          </div>
+          <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col overflow-y-auto p-4 sm:p-6">
+            <PdfSourceViewer
+              showOpenInDocumentsLink={false}
+              target={{
+                documentId: selectedDocId,
+                documentTitle:
+                  docsQuery.data?.items.find((d) => d.id === selectedDocId)?.title ??
+                  'Study Document',
+                pageNumber: requestedPage,
+                snippet: null,
+                sourceUnavailable: false,
+              }}
+            />
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

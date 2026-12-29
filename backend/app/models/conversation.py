@@ -8,6 +8,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     Integer,
     String,
     Text,
@@ -25,6 +26,7 @@ class Conversation(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __tablename__ = "conversations"
     __table_args__ = (
         UniqueConstraint("id", "user_id", name="uq_conversations_id_user_id"),
+        Index("ix_conversations_user_updated", "user_id", "updated_at"),
     )
 
     user_id: Mapped[uuid.UUID] = mapped_column(
@@ -73,6 +75,7 @@ class Message(Base, UUIDPrimaryKeyMixin):
             "client_request_id",
             name="uq_messages_conv_client_req",
         ),
+        Index("ix_messages_conv_created", "conversation_id", "created_at"),
     )
 
     conversation_id: Mapped[uuid.UUID] = mapped_column(

@@ -11,6 +11,7 @@ class GroundedSourceBlock:
     label: str
     page_number: int
     content: str
+    document_title: str = ""
 
 
 @dataclass(frozen=True, slots=True)

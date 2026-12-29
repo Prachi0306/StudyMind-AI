@@ -18,8 +18,8 @@ const MOCK_USER: AuthUser = {
 
 const MOCK_STATUS: SystemStatus = {
   service: 'StudyMind AI',
-  version: '0.3.0',
-  milestone: 'M3 PDF Upload & Processing',
+  version: '0.4.0',
+  milestone: 'M4 Chat over PDFs (RAG)',
   environment: 'test',
   database: 'ok',
   limits: {
@@ -35,9 +35,9 @@ const MOCK_STATUS: SystemStatus = {
   capabilities: {
     auth_enabled: true,
     documents_enabled: true,
-    chat_enabled: false,
+    chat_enabled: true,
     quizzes_enabled: false,
-    ai_enabled: false,
+    ai_enabled: true,
   },
 };
 
@@ -54,6 +54,12 @@ function renderRoute(route: string) {
     if (url.includes('/v1/documents')) {
       return new Response(
         JSON.stringify({ items: [], total: 0, limit: 50, offset: 0 }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }
+    if (url.includes('/v1/conversations')) {
+      return new Response(
+        JSON.stringify({ items: [], total: 0, limit: 30, offset: 0 }),
         { status: 200, headers: { 'content-type': 'application/json' } }
       );
     }
@@ -102,7 +108,7 @@ describe('Page behaviors and honest M1-M3 boundaries', () => {
     );
   });
 
-  it('ChatWorkspacePage updates character count, opens citation view, and keeps Send disabled in M3', async () => {
+  it('ChatWorkspacePage updates character count, opens citation view, and disables Send without active thread', async () => {
     const user = userEvent.setup();
     renderRoute('/chat/new');
 
@@ -111,7 +117,7 @@ describe('Page behaviors and honest M1-M3 boundaries', () => {
     );
     await user.type(textarea, 'Explain backpropagation');
     expect(screen.getByText('23 / 2000 characters')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Send (M6)' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
 
     await user.click(screen.getByRole('button', { name: /Citations & PDF/i }));
     expect(

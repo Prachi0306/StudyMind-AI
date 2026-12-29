@@ -19,7 +19,7 @@ def test_health_live_returns_ok(app_client: tuple[object, TestClient]) -> None:
     assert response.json() == {
         "status": "ok",
         "service": "StudyMind AI",
-        "version": "0.3.0",
+        "version": "0.4.0",
     }
     assert "X-Request-ID" in response.headers
     assert response.headers["X-Content-Type-Options"] == "nosniff"
@@ -71,7 +71,7 @@ def test_system_status_exposes_limits_and_honest_m1_flags(
     assert response.status_code == 200
     body = response.json()
     assert body["service"] == "StudyMind AI"
-    assert body["milestone"] == "M3 PDF Upload & Processing"
+    assert body["milestone"] == "M4 Chat over PDFs (RAG)"
     assert body["database"] == "ok"
     assert body["limits"]["max_upload_bytes"] == 10 * 1024 * 1024
     assert body["limits"]["max_pdf_pages"] == 100
@@ -80,7 +80,7 @@ def test_system_status_exposes_limits_and_honest_m1_flags(
     assert body["capabilities"] == {
         "auth_enabled": True,
         "documents_enabled": True,
-        "chat_enabled": False,
+        "chat_enabled": True,
         "quizzes_enabled": False,
         "ai_enabled": False,
     }

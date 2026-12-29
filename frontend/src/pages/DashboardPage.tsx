@@ -20,6 +20,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { PageHeader } from '@/components/ui/PageHeader';
+import { useConversationsQuery } from '@/lib/api/conversations';
 import { useDocumentsQuery } from '@/lib/api/documents';
 import { useSystemStatus } from '@/lib/api/system';
 import { useAuth } from '@/lib/auth/useAuth';
@@ -29,6 +30,7 @@ export function DashboardPage() {
   const { user } = useAuth();
   const { data, isLoading, isError, error, refetch, isWakingUp } = useSystemStatus();
   const docsQuery = useDocumentsQuery({ limit: 3 });
+  const conversationsQuery = useConversationsQuery({ limit: 3 });
 
   const maxSizeLabel = data ? formatBytes(data.limits.max_upload_bytes) : '10 MB';
   const maxPages = data?.limits.max_pdf_pages ?? 100;
@@ -97,11 +99,13 @@ export function DashboardPage() {
         <Card>
           <CardHeader className="pb-2">
             <CardDescription>Saved Conversations</CardDescription>
-            <CardTitle className="text-2xl tabular-nums">0</CardTitle>
+            <CardTitle className="text-2xl tabular-nums">
+              {conversationsQuery.data?.total ?? 0}
+            </CardTitle>
           </CardHeader>
           <CardContent>
             <p className="text-xs text-ink-muted">
-              Multi-PDF grounded chat activates in Milestone 6.
+              Multi-PDF grounded chat &amp; citation history active.
             </p>
           </CardContent>
         </Card>
@@ -193,18 +197,39 @@ export function DashboardPage() {
             </Link>
           </CardHeader>
           <CardContent>
-            <EmptyState
-              icon={<MessageSquareText className="h-5 w-5" aria-hidden="true" />}
-              title="No conversations yet"
-              description="Select one or more Ready PDFs to ask questions grounded in your own study material."
-              action={
-                <Link to="/chat/new">
-                  <Button variant="outline" size="sm">
-                    Preview Chat Workspace
-                  </Button>
-                </Link>
-              }
-            />
+            {conversationsQuery.data?.items && conversationsQuery.data.items.length > 0 ? (
+              <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200">
+                {conversationsQuery.data.items.map((conv) => (
+                  <li
+                    key={conv.id}
+                    className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm"
+                  >
+                    <Link
+                      to={`/chat/${conv.id}`}
+                      className="truncate font-medium text-ink hover:text-brand-600"
+                    >
+                      {conv.title}
+                    </Link>
+                    <Badge variant="neutral">
+                      {conv.documents.length} PDF{conv.documents.length === 1 ? '' : 's'}
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <EmptyState
+                icon={<MessageSquareText className="h-5 w-5" aria-hidden="true" />}
+                title="No conversations yet"
+                description="Select one or more Ready PDFs to ask questions grounded in your own study material."
+                action={
+                  <Link to="/chat/new">
+                    <Button variant="outline" size="sm">
+                      Start Study Chat
+                    </Button>
+                  </Link>
+                }
+              />
+            )}
           </CardContent>
         </Card>
       </div>
@@ -246,14 +271,14 @@ export function DashboardPage() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-brand-600" aria-hidden="true" />
-              Milestone 2 Status
+              Workspace Capabilities
             </CardTitle>
-            <CardDescription>Verified foundation &amp; authentication</CardDescription>
+            <CardDescription>Verified active modules</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3 text-xs text-ink-secondary">
             <p className="leading-relaxed">
-              This release adds Argon2id accounts, in-memory JWTs, rotating refresh
-              cookies, and protected routes on top of the M1 foundation.
+              Multi-PDF RAG retrieval, grounded page citations, and conversation history run
+              over PostgreSQL chunks and Qdrant filters.
             </p>
             <ul className="space-y-1.5 text-ink">
               <li className="flex items-center justify-between">
@@ -266,11 +291,11 @@ export function DashboardPage() {
               </li>
               <li className="flex items-center justify-between">
                 <span>Grounded RAG &amp; citations</span>
-                <Badge variant="neutral">M5–M6</Badge>
+                <Badge variant="success">Active</Badge>
               </li>
               <li className="flex items-center justify-between">
                 <span>MCQ Quiz engine</span>
-                <Badge variant="neutral">M8</Badge>
+                <Badge variant="neutral">M5</Badge>
               </li>
             </ul>
           </CardContent>

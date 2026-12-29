@@ -220,13 +220,18 @@ class QdrantVectorStoreProvider:
                 },
             },
         )
+        allowed_doc_ids = {str(doc_id) for doc_id in document_ids}
         hits: list[VectorSearchHit] = []
         for item in resp.json().get("result", []):
             payload = item.get("payload") or {}
+            payload_user_id = str(payload.get("user_id", ""))
+            payload_doc_id = str(payload.get("document_id", ""))
+            if payload_user_id != str(user_id) or payload_doc_id not in allowed_doc_ids:
+                continue
             hits.append(
                 VectorSearchHit(
                     point_id=uuid.UUID(str(item["id"])),
-                    document_id=uuid.UUID(str(payload["document_id"])),
+                    document_id=uuid.UUID(payload_doc_id),
                     page_number=int(payload["page_number"]),
                     chunk_index=int(payload["chunk_index"]),
                     score=float(item.get("score", 0.0)),
