@@ -1,0 +1,247 @@
+import {
+  ArrowRight,
+  BookOpenCheck,
+  FileText,
+  MessageSquareText,
+  ShieldCheck,
+  Upload,
+} from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/Card';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { ErrorState } from '@/components/ui/ErrorState';
+import { LoadingState } from '@/components/ui/LoadingState';
+import { PageHeader } from '@/components/ui/PageHeader';
+import { useSystemStatus } from '@/lib/api/system';
+import { formatBytes } from '@/lib/format';
+
+export function DashboardPage() {
+  const { data, isLoading, isError, error, refetch, isWakingUp } = useSystemStatus();
+
+  const maxSizeLabel = data ? formatBytes(data.limits.max_upload_bytes) : '10 MB';
+  const maxPages = data?.limits.max_pdf_pages ?? 100;
+  const maxDocs = data?.limits.max_documents_per_user ?? 10;
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Welcome to StudyMind AI"
+        description="Your workspace for grounded PDF Q&A, page-level citations, and targeted MCQ practice."
+        badge={<Badge variant="brand">{data?.milestone ?? 'M1 Foundation'}</Badge>}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Link to="/documents">
+              <Button variant="primary">
+                <Upload className="h-4 w-4" aria-hidden="true" />
+                Upload Study PDF
+              </Button>
+            </Link>
+            <Link to="/chat/new">
+              <Button variant="outline">
+                <MessageSquareText className="h-4 w-4" aria-hidden="true" />
+                AI Chat
+              </Button>
+            </Link>
+          </div>
+        }
+      />
+
+      {isLoading ? (
+        <LoadingState
+          label="Checking backend workspace status..."
+          isWakingUp={isWakingUp}
+        />
+      ) : isError ? (
+        <ErrorState
+          title="Backend connection unavailable"
+          message={
+            error instanceof Error
+              ? error.message
+              : 'Could not reach the FastAPI service.'
+          }
+          onRetry={() => void refetch()}
+        />
+      ) : null}
+
+      <section aria-label="Workspace overview" className="grid gap-4 sm:grid-cols-3">
+        <Card>
+          <CardHeader className="pb-2">
+            <CardDescription>Documents in Library</CardDescription>
+            <CardTitle className="text-2xl tabular-nums">0 / {maxDocs}</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className="text-xs text-ink-muted">
+              Up to {maxSizeLabel} and {maxPages} pages per PDF (M3).
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-2">
+            <CardDescription>Saved Conversations</CardDescription>
+            <CardTitle className="text-2xl tabular-nums">0</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className="text-xs text-ink-muted">
+              Multi-PDF grounded chat activates in Milestone 6.
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-2">
+            <CardDescription>Completed Quizzes</CardDescription>
+            <CardTitle className="text-2xl tabular-nums">0</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className="text-xs text-ink-muted">
+              Easy, Medium &amp; Hard MCQ quizzes activate in Milestone 8.
+            </p>
+          </CardContent>
+        </Card>
+      </section>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between gap-2">
+            <div>
+              <CardTitle>Document Overview</CardTitle>
+              <CardDescription>
+                Uploaded PDFs, extraction status, and vector readiness.
+              </CardDescription>
+            </div>
+            <Link
+              to="/documents"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-semibold text-brand-600 hover:text-brand-700"
+            >
+              Open library
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          </CardHeader>
+          <CardContent>
+            <EmptyState
+              icon={<FileText className="h-5 w-5" aria-hidden="true" />}
+              title="No documents uploaded yet"
+              description="Upload lecture notes or textbook chapters once ingestion activates in M3 to index them page-by-page."
+              action={
+                <Link to="/documents">
+                  <Button variant="outline" size="sm">
+                    Go to My Documents
+                  </Button>
+                </Link>
+              }
+            />
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between gap-2">
+            <div>
+              <CardTitle>Recent Conversations</CardTitle>
+              <CardDescription>
+                Resume previous multi-PDF study sessions and citations.
+              </CardDescription>
+            </div>
+            <Link
+              to="/history"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-semibold text-brand-600 hover:text-brand-700"
+            >
+              View history
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          </CardHeader>
+          <CardContent>
+            <EmptyState
+              icon={<MessageSquareText className="h-5 w-5" aria-hidden="true" />}
+              title="No conversations yet"
+              description="Select one or more Ready PDFs to ask questions grounded in your own study material."
+              action={
+                <Link to="/chat/new">
+                  <Button variant="outline" size="sm">
+                    Preview Chat Workspace
+                  </Button>
+                </Link>
+              }
+            />
+          </CardContent>
+        </Card>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-3">
+        <Card className="lg:col-span-2">
+          <CardHeader className="flex flex-row items-center justify-between gap-2">
+            <div>
+              <CardTitle>Quiz Overview</CardTitle>
+              <CardDescription>
+                Practice retrieval with source-backed MCQ assessments.
+              </CardDescription>
+            </div>
+            <Link
+              to="/quizzes"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-semibold text-brand-600 hover:text-brand-700"
+            >
+              Quiz Center
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          </CardHeader>
+          <CardContent>
+            <EmptyState
+              icon={<BookOpenCheck className="h-5 w-5" aria-hidden="true" />}
+              title="No quizzes generated yet"
+              description="Generate Easy, Medium, or Hard MCQ quizzes across selected documents and review explanations with page citations."
+              action={
+                <Link to="/quizzes/new">
+                  <Button variant="outline" size="sm">
+                    Preview Quiz Builder
+                  </Button>
+                </Link>
+              }
+            />
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <ShieldCheck className="h-4 w-4 text-brand-600" aria-hidden="true" />
+              Milestone 1 Status
+            </CardTitle>
+            <CardDescription>Honest foundation scope</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3 text-xs text-ink-secondary">
+            <p className="leading-relaxed">
+              This release establishes the responsive application shell, FastAPI backend,
+              PostgreSQL ownership schema, and health endpoints.
+            </p>
+            <ul className="space-y-1.5 text-ink">
+              <li className="flex items-center justify-between">
+                <span>Auth &amp; sessions</span>
+                <Badge variant="neutral">M2</Badge>
+              </li>
+              <li className="flex items-center justify-between">
+                <span>PDF upload &amp; ingestion</span>
+                <Badge variant="neutral">M3–M4</Badge>
+              </li>
+              <li className="flex items-center justify-between">
+                <span>Grounded RAG &amp; citations</span>
+                <Badge variant="neutral">M5–M6</Badge>
+              </li>
+              <li className="flex items-center justify-between">
+                <span>MCQ Quiz engine</span>
+                <Badge variant="neutral">M8</Badge>
+              </li>
+            </ul>
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  );
+}

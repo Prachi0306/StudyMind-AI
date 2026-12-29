@@ -1,0 +1,196 @@
+# StudyMind AI
+
+**StudyMind AI** is an AI-powered study assistant built for college students to upload text-based study PDFs, ask grounded questions across one or multiple documents with verifiable page citations, and generate Easy / Medium / Hard MCQ quizzes with source explanations.
+
+> **Current Status:** **Milestone 1 (M1 — Foundation)** complete.  
+> Authentication (M2), PDF ingestion (M3), vector indexing (M4), RAG chat & citations (M5–M6), and quiz generation (M8) are intentionally deferred to their scheduled milestones. Unfinished capabilities are clearly marked in the UI and never simulated with fake data.
+
+---
+
+## Technology Stack
+
+- **Frontend:** React 19, TypeScript, Vite, React Router, TanStack Query, Tailwind CSS
+- **Backend:** Python 3.12+, FastAPI, Pydantic v2, SQLAlchemy 2, Alembic, Uvicorn
+- **Database:** PostgreSQL (Neon / PostgreSQL 16+)
+- **Future External Providers (M3+ behind clean interfaces):** Cloudflare R2 (object storage), Qdrant Cloud (vector store), hosted Embeddings & LLM providers (pending official terms/privacy gate approval)
+- **Testing & CI:** pytest, Ruff, mypy, Vitest, React Testing Library, GitHub Actions
+
+---
+
+## Architecture Overview
+
+StudyMind AI follows a **modular monolith** design (`ARCHITECTURE.md` v3.1):
+
+- **PostgreSQL is the single source of truth** for users, documents, extracted page chunks, durable jobs, conversations, citations, quizzes, and attempts.
+- **Database-level ownership integrity:** Join tables (`conversation_documents`, `quiz_documents`, `quiz_attempts`, `quiz_attempt_answers`) enforce same-owner and same-quiz invariants via composite unique constraints and composite foreign keys—not application checks alone.
+- **Same-origin `/api` proxy:** In development (Vite proxy) and production (`vercel.json` rewrite), the SPA calls `/api/*` on its own origin so refresh cookies remain `HttpOnly`, `SameSite=Strict`, and narrowed to `/api/v1/auth`.
+- **Replaceable provider boundaries:** `backend/app/providers/` defines `StorageProvider`, `VectorStoreProvider`, `EmbeddingProvider`, and `LLMProvider` protocols so external services never leak into domain logic.
+
+---
+
+## Project Structure
+
+```text
+StudyMind AI/
+├── PRD.md                           # Authoritative Product Requirements Document
+├── ARCHITECTURE.md                  # Authoritative Technical Architecture v3.1
+├── .env.example                     # Root environment variable reference
+├── .gitignore
+├── vercel.json                      # Vercel build + /api/* rewrite + security headers
+├── render.yaml                      # Render FastAPI web service definition
+├── .github/workflows/ci.yml         # Frontend + Backend + PostgreSQL migration CI
+├── backend/
+│   ├── alembic/
+│   │   ├── env.py
+│   │   ├── script.py.mako
+│   │   └── versions/
+│   │       └── 0001_initial_schema.py   # 17-table schema with composite ownership FKs
+│   ├── app/
+│   │   ├── api/v1/                  # Versioned HTTP routers (health, system)
+│   │   ├── core/                    # Settings, structured JSON logging, exceptions, security
+│   │   ├── db/                      # SQLAlchemy Base, naming conventions, session/pooling
+│   │   ├── models/                  # ORM models for M1-M8 schema
+│   │   ├── providers/               # Storage, VectorStore, Embedding, LLM protocols
+│   │   ├── repositories/            # User-scoped data access base
+│   │   ├── schemas/                 # Pydantic request/response contracts
+│   │   ├── services/                # Business logic & M2-M8 service boundaries
+│   │   ├── workers/                 # Durable job runner contract (M3+)
+│   │   └── main.py                  # FastAPI factory & middleware
+│   ├── tests/                       # pytest suite (health, config, errors, migrations)
+│   ├── alembic.ini
+│   ├── pyproject.toml
+│   ├── requirements.txt
+│   └── requirements-dev.txt
+└── frontend/
+    ├── src/
+    │   ├── components/
+    │   │   ├── layout/              # AppShell, Sidebar, TopHeader, MobileNav
+    │   │   └── ui/                  # Reusable design system primitives
+    │   ├── lib/api/                 # Typed API client, cold-start detector, TanStack hooks
+    │   ├── pages/                   # Dashboard, Documents, Chat, Quiz Center, History, Settings
+    │   ├── test/                    # Vitest + React Testing Library suites
+    │   ├── App.tsx
+    │   └── main.tsx
+    ├── eslint.config.js
+    ├── package.json
+    ├── tailwind.config.ts
+    ├── tsconfig.json
+    ├── vite.config.ts
+    └── vitest.config.ts
+```
+
+---
+
+## Prerequisites
+
+- **Python:** 3.12+
+- **Node.js:** 20+ (tested with Node 24) and npm 10+
+- **PostgreSQL:** 15+ (local PostgreSQL or Neon connection string)
+
+---
+
+## Local Setup
+
+### 1. Configure Environment Variables
+
+Copy `.env.example` into `backend/.env` and update `DATABASE_URL`:
+
+```powershell
+Copy-Item .env.example backend\.env
+```
+
+Key variables:
+- `DATABASE_URL`: PostgreSQL connection string (`postgresql+psycopg://postgres:postgres@localhost:5432/studymind`)
+- `CORS_ORIGINS`: JSON list or comma-separated allowed origins (default `["http://localhost:5173"]`)
+- `JWT_SECRET_KEY`: Must be overridden outside `development` / `test`
+- `AI_ENABLED`: Keep `false` until provider privacy/terms gates are closed
+
+### 2. Backend Setup & Database Migrations
+
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements-dev.txt
+
+# Apply initial schema to PostgreSQL
+alembic upgrade head
+
+# Start FastAPI server
+uvicorn app.main:app --reload --port 8000
+```
+
+Health & system endpoints:
+- `GET http://127.0.0.1:8000/health/live` — Process liveness (no DB query)
+- `GET http://127.0.0.1:8000/health/ready` — Safe DB readiness check (`200` or `503`)
+- `GET http://127.0.0.1:8000/api/v1/system/status` — Safe metadata, limits, and M1 capability flags
+
+### 3. Frontend Setup
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Open `http://localhost:5173`. Vite proxies `/api/*` to `http://127.0.0.1:8000`.
+
+---
+
+## Running Tests & Quality Checks
+
+### Backend
+
+```powershell
+cd backend
+ruff check app tests alembic
+mypy app tests
+pytest
+```
+
+To run backend tests directly against PostgreSQL:
+
+```powershell
+$env:TEST_DATABASE_URL = "postgresql+psycopg://postgres:postgres@localhost:5432/studymind_test"
+pytest
+```
+
+### Frontend
+
+```powershell
+cd frontend
+npm run typecheck
+npm run lint
+npm test
+npm run build
+```
+
+---
+
+## Deployment (Vercel + Render + Neon)
+
+1. **PostgreSQL (Neon):** Create a project and separate dev/staging/prod database branches. Apply migrations deliberately (`alembic upgrade head`) against staging before production.
+2. **Backend (Render):** Deploy `render.yaml` (`rootDir: backend`). Configure `DATABASE_URL`, `CORS_ORIGINS`, and `ENVIRONMENT=production` (Render auto-generates `JWT_SECRET_KEY`). Health check path is `/health/live`.
+3. **Frontend (Vercel):** Update the `/api/:path*` rewrite destination in `vercel.json` to your deployed Render URL before deploying.
+
+### Day-4 Go/No-Go Verification Checklist
+
+Before closing infrastructure spikes on live Vercel + Render hosts, measure and record:
+- [ ] 10 MB upload path through Vercel `/api` rewrite
+- [ ] 30-second API request through Vercel `/api` rewrite
+- [ ] Refresh-cookie (`HttpOnly; SameSite=Strict; Path=/api/v1/auth`) round-trip through proxy
+- [ ] Forwarded client IP extraction using trusted proxy headers
+- [ ] 100-page / 10 MB PDF parse peak memory (< 400 MB target) with concurrent `/health/live` responsiveness
+
+---
+
+## Milestone Roadmap
+
+| Milestone | Status | Scope |
+|---|---|---|
+| **M1 — Foundation** | **Complete** | App shell, UI system, FastAPI, 17-table schema, Alembic, health endpoints, CI, docs |
+| M2 — Authentication | Upcoming | Signup/login/logout, Argon2id, JWT + rotating refresh cookies, isolation tests |
+| M3–M4 — Ingestion & Indexing | Upcoming | Streamed PDF upload, isolated `pypdf` subprocess, durable jobs, Qdrant ID verification |
+| M5–M6 — Retrieval & Chat | Upcoming | Multi-PDF filtered RAG, refusal thresholds, page citations, PDF.js viewer |
+| M7 — Management | Upcoming | Document rename/delete cleanup, conversation history delete |
+| M8–M10 — Quizzes & Release | Upcoming | Difficulty-tiered MCQs, deterministic scoring, security hardening, RAG evaluation |

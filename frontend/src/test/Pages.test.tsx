@@ -1,0 +1,123 @@
+import { QueryClientProvider } from '@tanstack/react-query';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AppRoutes } from '@/App';
+import { ToastProvider } from '@/components/ui/Toast';
+import type { SystemStatus } from '@/lib/api/types';
+import { createAppQueryClient } from '@/lib/queryClient';
+
+const MOCK_STATUS: SystemStatus = {
+  service: 'StudyMind AI',
+  version: '0.1.0',
+  milestone: 'M1 Foundation',
+  environment: 'test',
+  database: 'ok',
+  limits: {
+    max_upload_bytes: 10485760,
+    max_pdf_pages: 100,
+    max_documents_per_user: 10,
+    max_selected_docs: 5,
+    max_question_chars: 2000,
+    daily_question_limit: 30,
+    daily_quiz_limit: 5,
+    max_quiz_questions: 30,
+  },
+  capabilities: {
+    auth_enabled: false,
+    documents_enabled: false,
+    chat_enabled: false,
+    quizzes_enabled: false,
+    ai_enabled: false,
+  },
+};
+
+function renderRoute(route: string) {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+    new Response(JSON.stringify(MOCK_STATUS), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
+  );
+
+  const queryClient = createAppQueryClient({ retry: false });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <ToastProvider>
+        <MemoryRouter initialEntries={[route]}>
+          <AppRoutes />
+        </MemoryRouter>
+      </ToastProvider>
+    </QueryClientProvider>
+  );
+}
+
+describe('Page behaviors and honest M1 boundaries', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('DocumentsPage validates selected PDFs locally without faking an upload', async () => {
+    const user = userEvent.setup({ applyAccept: false });
+    renderRoute('/documents');
+
+    const input = await screen.findByLabelText('Select a PDF file to validate');
+
+    const badFile = new File(['hello'], 'notes.txt', { type: 'text/plain' });
+    await user.upload(input, badFile);
+    expect(
+      screen.getByText(/Only PDF files are accepted by StudyMind AI/i)
+    ).toBeInTheDocument();
+
+    const validPdf = new File(['%PDF-1.4 sample'], 'lecture1.pdf', {
+      type: 'application/pdf',
+    });
+    await user.upload(input, validPdf);
+    expect(
+      screen.getByText(/Server upload & durable PDF ingestion activate in Milestone 3/i)
+    ).toBeInTheDocument();
+  });
+
+  it('ChatWorkspacePage updates character count, opens citation view, and keeps Send disabled in M1', async () => {
+    const user = userEvent.setup();
+    renderRoute('/chat/new');
+
+    const textarea = await screen.findByLabelText(
+      'Ask a question about your selected PDFs'
+    );
+    await user.type(textarea, 'Explain backpropagation');
+    expect(screen.getByText('23 / 2000 characters')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send (M6)' })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: /Citations & PDF/i }));
+    expect(
+      screen.getByRole('dialog', { name: 'Citations and PDF viewer' })
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Back to chat/i }));
+    expect(
+      screen.queryByRole('dialog', { name: 'Citations and PDF viewer' })
+    ).not.toBeInTheDocument();
+  });
+
+  it('QuizCenterPage switches Easy/Medium/Hard selection and enforces M8 gate', async () => {
+    const user = userEvent.setup();
+    renderRoute('/quizzes');
+
+    const hardRadio = await screen.findByRole('radio', { name: /Hard/i });
+    await user.click(hardRadio);
+    expect(hardRadio).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('button', { name: 'Generate Quiz (M8)' })).toBeDisabled();
+  });
+
+  it('SettingsPage displays live server limits and refreshes connectivity status', async () => {
+    const user = userEvent.setup();
+    renderRoute('/settings');
+
+    expect(await screen.findByText('100 pages')).toBeInTheDocument();
+    expect(screen.getByText('30 / day')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Refresh Status' }));
+    expect(await screen.findByText('Backend status refreshed')).toBeInTheDocument();
+  });
+});
