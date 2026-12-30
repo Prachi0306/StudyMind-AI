@@ -34,6 +34,15 @@ class QuizQuestionDraft:
     source_labels: list[str]
 
 
+@dataclass(frozen=True, slots=True)
+class FlashcardDraft:
+    """Schema-constrained flashcard Q&A draft referencing server-assigned source labels."""
+
+    front: str
+    back: str
+    source_labels: list[str]
+
+
 class LLMProvider(Protocol):
     """Replaceable LLM contract with strict structured outputs and no tools."""
 
@@ -56,4 +65,14 @@ class LLMProvider(Protocol):
         max_output_tokens: int,
     ) -> list[QuizQuestionDraft]:
         """Generate validated MCQ questions grounded in delimited source blocks."""
+        ...
+
+    async def generate_flashcards(
+        self,
+        *,
+        count: int,
+        sources: list[GroundedSourceBlock],
+        max_output_tokens: int,
+    ) -> list[FlashcardDraft]:
+        """Generate concise Q&A flashcards grounded in delimited source blocks."""
         ...

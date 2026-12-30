@@ -8,3 +8,15 @@ export function formatBytes(bytes: number): string {
   }
   return `${Math.round(bytes / 1024)} KB`;
 }
+
+export function formatDate(iso: string): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) {
+    return iso;
+  }
+  return parsed.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}

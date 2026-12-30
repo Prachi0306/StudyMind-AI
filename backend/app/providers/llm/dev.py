@@ -5,6 +5,7 @@ import re
 from app.core.config import Settings
 from app.providers.errors import ProviderConfigurationError
 from app.providers.llm.base import (
+    FlashcardDraft,
     GroundedAnswerDraft,
     GroundedSourceBlock,
     LLMProvider,
@@ -81,6 +82,16 @@ class NoopLLMProvider:
         max_output_tokens: int,
     ) -> list[QuizQuestionDraft]:
         del difficulty, count, sources, max_output_tokens
+        raise ProviderConfigurationError("LLM provider is not configured.")
+
+    async def generate_flashcards(
+        self,
+        *,
+        count: int,
+        sources: list[GroundedSourceBlock],
+        max_output_tokens: int,
+    ) -> list[FlashcardDraft]:
+        del count, sources, max_output_tokens
         raise ProviderConfigurationError("LLM provider is not configured.")
 
 
@@ -258,6 +269,59 @@ class DevGroundedLLMProvider:
                     options=options,
                     correct_index=correct_pos,
                     explanation=explanation,
+                    source_labels=[src.label],
+                )
+            )
+        return drafts
+
+    async def generate_flashcards(
+        self,
+        *,
+        count: int,
+        sources: list[GroundedSourceBlock],
+        max_output_tokens: int,
+    ) -> list[FlashcardDraft]:
+        del max_output_tokens
+        if not sources or count <= 0:
+            return []
+
+        facts: list[tuple[GroundedSourceBlock, str]] = []
+        seen_facts: set[str] = set()
+        for src in sources:
+            for raw_sentence in _SENTENCE_RE.split(src.content):
+                sentence = " ".join(raw_sentence.split()).strip()
+                if len(sentence) < 12 or _INJECTION_LINE_RE.search(sentence):
+                    continue
+                norm = sentence.lower()
+                if norm in seen_facts:
+                    continue
+                seen_facts.add(norm)
+                facts.append((src, sentence))
+
+        if not facts:
+            return []
+
+        drafts: list[FlashcardDraft] = []
+        for idx in range(count):
+            src, fact = facts[idx % len(facts)]
+            key_terms = [
+                tok
+                for tok in _TOKEN_RE.findall(fact.lower())
+                if tok not in _STOPWORDS
+            ]
+            topic_hint = key_terms[0] if key_terms else "this concept"
+            doc_hint = (
+                f" ({src.document_title}, p. {src.page_number})"
+                if src.document_title
+                else ""
+            )
+            suffix = f" [Card {idx + 1}]" if idx >= len(facts) else ""
+            front = f"What key fact is explained about {topic_hint}{doc_hint}{suffix}?"
+            back = fact[:280]
+            drafts.append(
+                FlashcardDraft(
+                    front=front,
+                    back=back,
                     source_labels=[src.label],
                 )
             )

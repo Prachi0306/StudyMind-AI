@@ -25,6 +25,7 @@ from app.models.usage import UsageEvent
 from app.providers.embeddings.dev import DevDeterministicEmbeddingProvider
 from app.providers.errors import ProviderTransientError
 from app.providers.llm.base import (
+    FlashcardDraft,
     GroundedAnswerDraft,
     GroundedSourceBlock,
     LLMProvider,
@@ -411,6 +412,16 @@ def test_malformed_llm_bad_options_fabricated_citation_duplicates_and_failures(
             if isinstance(self._drafts, Exception):
                 raise self._drafts
             return self._drafts
+
+        async def generate_flashcards(
+            self,
+            *,
+            count: int,
+            sources: list[GroundedSourceBlock],
+            max_output_tokens: int,
+        ) -> list[FlashcardDraft]:
+            del count, sources, max_output_tokens
+            return []
 
     bad_cases: list[tuple[str, list[QuizQuestionDraft] | Exception, str]] = [
         (

@@ -8,6 +8,7 @@ from sqlalchemy.engine import CursorResult
 
 from app.models.conversation import MessageCitation
 from app.models.document import Document, DocumentChunk
+from app.models.flashcard import Flashcard
 from app.models.quiz import QuizQuestionSource
 from app.repositories.base import BaseRepository
 from app.services.chunking import ChunkDraft
@@ -255,6 +256,12 @@ class DocumentRepository(BaseRepository):
         self.db.execute(
             update(QuizQuestionSource)
             .where(QuizQuestionSource.document_id == document_id)
+            .values(snippet=None, source_chunk_id=None, source_unavailable=True)
+            .execution_options(synchronize_session=False)
+        )
+        self.db.execute(
+            update(Flashcard)
+            .where(Flashcard.document_id == document_id)
             .values(snippet=None, source_chunk_id=None, source_unavailable=True)
             .execution_options(synchronize_session=False)
         )

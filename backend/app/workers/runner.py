@@ -18,6 +18,7 @@ from app.providers.storage.dev import build_storage_provider
 from app.providers.vectors.base import VectorStoreProvider
 from app.providers.vectors.dev import build_vector_provider
 from app.repositories.job import JobRepository
+from app.services.flashcards import FlashcardService
 from app.services.ingestion import IngestionService
 from app.services.quizzes import QuizService
 
@@ -110,6 +111,15 @@ class BackgroundJobWorker:
                     llm=self._llm_factory(),
                 )
                 await quiz_service.process_quiz_job(job)
+            elif job.type == "flashcard":
+                flashcard_service = FlashcardService(
+                    db=db,
+                    settings=self._settings,
+                    vectors=self._vector_factory(),
+                    embeddings=self._embedding_factory(),
+                    llm=self._llm_factory(),
+                )
+                await flashcard_service.process_flashcard_job(job)
             else:
                 logger.warning("Unknown job type encountered", extra={"job_type": job.type})
                 if job.lease_token is not None:

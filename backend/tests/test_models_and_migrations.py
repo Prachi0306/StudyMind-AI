@@ -17,6 +17,10 @@ from app.models import (
     Conversation,
     ConversationDocument,
     Document,
+    Flashcard,
+    FlashcardDeck,
+    FlashcardDeckDocument,
+    FlashcardReview,
     Quiz,
     QuizAttempt,
     QuizAttemptAnswer,
@@ -41,6 +45,10 @@ EXPECTED_TABLES = {
     "quiz_question_sources",
     "quiz_attempts",
     "quiz_attempt_answers",
+    "flashcard_decks",
+    "flashcard_deck_documents",
+    "flashcards",
+    "flashcard_reviews",
     "usage_events",
     "rate_limits",
 }
@@ -109,6 +117,7 @@ def test_database_rejects_cross_user_conversation_document_link(
     db_session.rollback()
 
 
+
 def test_database_rejects_cross_user_quiz_document_link(
     db_session: Session,
 ) -> None:
@@ -148,6 +157,7 @@ def test_database_rejects_cross_user_quiz_document_link(
     db_session.rollback()
 
 
+
 def test_database_rejects_cross_user_quiz_attempt(
     db_session: Session,
 ) -> None:
@@ -177,6 +187,7 @@ def test_database_rejects_cross_user_quiz_attempt(
     with pytest.raises(IntegrityError):
         db_session.flush()
     db_session.rollback()
+
 
 
 def test_database_rejects_quiz_attempt_answer_for_different_quiz(
@@ -232,3 +243,98 @@ def test_database_rejects_quiz_attempt_answer_for_different_quiz(
     with pytest.raises(IntegrityError):
         db_session.flush()
     db_session.rollback()
+
+
+def test_database_rejects_cross_user_flashcard_deck_document_and_card_links(
+    db_session: Session,
+) -> None:
+    owner = User(email="fc-owner@example.edu", password_hash="hash")
+    other_user = User(email="fc-other@example.edu", password_hash="hash")
+    db_session.add_all([owner, other_user])
+    db_session.flush()
+
+    other_doc = Document(
+        user_id=other_user.id,
+        title="Other Study Guide",
+        original_filename="other.pdf",
+        storage_key=f"{other_user.id}/other.pdf",
+        size_bytes=2048,
+        sha256="2" * 64,
+        status="ready",
+    )
+    owners_deck = FlashcardDeck(
+        user_id=owner.id,
+        title="Owner Deck",
+        generation_status="idle",
+    )
+    db_session.add_all([other_doc, owners_deck])
+    db_session.flush()
+
+    cross_user_link = FlashcardDeckDocument(
+        deck_id=owners_deck.id,
+        document_id=other_doc.id,
+        user_id=owner.id,
+    )
+    db_session.add(cross_user_link)
+
+    with pytest.raises(IntegrityError):
+        db_session.flush()
+    db_session.rollback()
+
+
+def test_database_rejects_cross_user_flashcard_card_and_review_links(
+    db_session: Session,
+) -> None:
+    owner = User(email="fc-card-owner@example.edu", password_hash="hash")
+    other_user = User(email="fc-card-other@example.edu", password_hash="hash")
+    db_session.add_all([owner, other_user])
+    db_session.flush()
+
+    owners_deck = FlashcardDeck(
+        user_id=owner.id,
+        title="Owner Deck",
+        generation_status="idle",
+    )
+    db_session.add(owners_deck)
+    db_session.commit()
+
+    cross_user_card = Flashcard(
+        deck_id=owners_deck.id,
+        user_id=other_user.id,
+        front_text="Cross-user Q?",
+        back_text="Cross-user A",
+    )
+    db_session.add(cross_user_card)
+
+    with pytest.raises(IntegrityError):
+        db_session.flush()
+    db_session.rollback()
+
+    owners_card = Flashcard(
+        deck_id=owners_deck.id,
+        user_id=owner.id,
+        front_text="Valid Q?",
+        back_text="Valid A",
+    )
+    db_session.add(owners_card)
+    db_session.commit()
+
+    cross_user_review = FlashcardReview(
+        card_id=owners_card.id,
+        deck_id=owners_deck.id,
+        user_id=other_user.id,
+        rating="good",
+        previous_interval_days=0,
+        new_interval_days=1,
+        previous_ease_factor=2.5,
+        new_ease_factor=2.5,
+        previous_repetitions=0,
+        new_repetitions=1,
+        next_due_at=owners_card.due_at,
+    )
+    db_session.add(cross_user_review)
+
+    with pytest.raises(IntegrityError):
+        db_session.flush()
+    db_session.rollback()
+

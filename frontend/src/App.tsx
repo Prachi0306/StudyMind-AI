@@ -8,6 +8,9 @@ import { createAppQueryClient } from '@/lib/queryClient';
 import { ChatWorkspacePage } from '@/pages/ChatWorkspacePage';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { DocumentsPage } from '@/pages/DocumentsPage';
+import { FlashcardDeckPage } from '@/pages/FlashcardDeckPage';
+import { FlashcardsPage } from '@/pages/FlashcardsPage';
+import { FlashcardStudyPage } from '@/pages/FlashcardStudyPage';
 import { HistoryPage } from '@/pages/HistoryPage';
 import { LoginPage } from '@/pages/LoginPage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
@@ -36,6 +39,10 @@ export function AppRoutes() {
           <Route path="/quizzes/new" element={<QuizCenterPage />} />
           <Route path="/quizzes/:id" element={<QuizCenterPage />} />
           <Route path="/attempts/:id" element={<QuizAttemptPage />} />
+          <Route path="/flashcards" element={<FlashcardsPage />} />
+          <Route path="/flashcards/study" element={<FlashcardStudyPage />} />
+          <Route path="/flashcards/decks/:id" element={<FlashcardDeckPage />} />
+          <Route path="/flashcards/decks/:id/study" element={<FlashcardStudyPage />} />
           <Route path="/history" element={<HistoryPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<NotFoundPage />} />

@@ -69,6 +69,20 @@ function renderRoute(route: string) {
         { status: 200, headers: { 'content-type': 'application/json' } }
       );
     }
+    if (url.includes('/v1/flashcards/progress')) {
+      return new Response(
+        JSON.stringify({
+          total_decks: 0,
+          total_cards: 0,
+          due_today: 0,
+          reviewed_today: 0,
+          total_reviews: 0,
+          upcoming_7_days: 0,
+          review_activity: [],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }
     return new Response(JSON.stringify(MOCK_STATUS), {
       status: 200,
       headers: { 'content-type': 'application/json' },

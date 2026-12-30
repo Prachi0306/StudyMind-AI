@@ -24,6 +24,7 @@ class JobRepository(BaseRepository):
         user_id: uuid.UUID | None,
         document_id: uuid.UUID | None = None,
         quiz_id: uuid.UUID | None = None,
+        deck_id: uuid.UUID | None = None,
         max_attempts: int = 3,
     ) -> Job:
         job = Job(
@@ -31,6 +32,7 @@ class JobRepository(BaseRepository):
             user_id=user_id,
             document_id=document_id,
             quiz_id=quiz_id,
+            deck_id=deck_id,
             status="queued",
             attempts=0,
             max_attempts=max_attempts,

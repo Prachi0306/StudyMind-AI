@@ -10,7 +10,7 @@ import pytest
 
 from app.providers.embeddings.openai_compatible import OpenAICompatibleEmbeddingProvider
 from app.providers.errors import ProviderPermanentError, ProviderTransientError
-from app.providers.llm.base import GroundedSourceBlock, QuizQuestionDraft
+from app.providers.llm.base import FlashcardDraft, GroundedSourceBlock, QuizQuestionDraft
 from app.providers.llm.openai_compatible import (
     OpenAICompatibleLLMProvider,
     format_delimited_sources,
@@ -396,6 +396,85 @@ def test_openai_compatible_llm_provider_quiz_generation_and_validation() -> None
                             page_number=1,
                             document_title="Test",
                             content="bad-quiz-json",
+                        )
+                    ],
+                    max_output_tokens=600,
+                )
+
+    asyncio.run(_run())
+
+
+def test_openai_compatible_llm_provider_flashcard_generation_and_validation() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content.decode())
+        user_msg = payload["messages"][1]["content"]
+        if "bad-flashcard-json" in user_msg:
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": '{"flashcards": "wrong-type"}'}}]},
+            )
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "flashcards": [
+                                        {
+                                            "front": "What do enzymes lower?",
+                                            "back": "They lower activation energy barriers.",
+                                            "source_labels": ["S1"],
+                                        }
+                                    ]
+                                }
+                            )
+                        }
+                    }
+                ]
+            },
+        )
+
+    blocks = [
+        GroundedSourceBlock(
+            label="S1",
+            page_number=2,
+            document_title="Biochem Guide",
+            content="Enzymes lower activation energy barriers for chemical reactions.",
+        )
+    ]
+
+    async def _run() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            llm = OpenAICompatibleLLMProvider(
+                base_url="https://api.example.local/v1",
+                api_key="test-key",
+                model_name="gpt-test",
+                client=client,
+            )
+            drafts = await llm.generate_flashcards(
+                count=1,
+                sources=blocks,
+                max_output_tokens=600,
+            )
+            assert drafts == [
+                FlashcardDraft(
+                    front="What do enzymes lower?",
+                    back="They lower activation energy barriers.",
+                    source_labels=["S1"],
+                )
+            ]
+
+            with pytest.raises(ProviderTransientError):
+                await llm.generate_flashcards(
+                    count=1,
+                    sources=[
+                        GroundedSourceBlock(
+                            label="S1",
+                            page_number=1,
+                            document_title="Test",
+                            content="bad-flashcard-json",
                         )
                     ],
                     max_output_tokens=600,

@@ -287,3 +287,111 @@ export interface ReadinessStatus {
     database: 'ok' | 'unavailable';
   };
 }
+
+export type GenerationStatus = 'idle' | 'generating' | 'ready' | 'failed';
+export type FlashcardSourceType = 'manual' | 'ai';
+export type ReviewRating = 'again' | 'hard' | 'good' | 'easy';
+
+export interface DeckDocumentSummary {
+  id: string;
+  title: string;
+  status: DocumentStatus;
+}
+
+export interface FlashcardItem {
+  id: string;
+  deck_id: string;
+  front_text: string;
+  back_text: string;
+  source_type: FlashcardSourceType;
+  document_id: string | null;
+  document_title: string | null;
+  page_number: number | null;
+  snippet: string | null;
+  source_unavailable: boolean;
+  ease_factor: number;
+  interval_days: number;
+  repetitions: number;
+  lapses: number;
+  due_at: string;
+  is_due: boolean;
+  last_reviewed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DeckSummary {
+  id: string;
+  title: string;
+  generation_status: GenerationStatus;
+  generation_failure_code: string | null;
+  generation_failure_message: string | null;
+  requested_card_count: number;
+  card_count: number;
+  due_count: number;
+  reviewed_count: number;
+  documents: DeckDocumentSummary[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DeckDetail extends DeckSummary {
+  cards: FlashcardItem[];
+}
+
+export interface DeckListResponse {
+  items: DeckSummary[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface StudyQueueResponse {
+  deck_id: string | null;
+  deck_title: string | null;
+  due_only: boolean;
+  total_due: number;
+  total_cards: number;
+  cards: FlashcardItem[];
+}
+
+export interface FlashcardReviewRecord {
+  id: string;
+  card_id: string;
+  deck_id: string;
+  rating: ReviewRating;
+  previous_interval_days: number;
+  new_interval_days: number;
+  previous_ease_factor: number;
+  new_ease_factor: number;
+  previous_repetitions: number;
+  new_repetitions: number;
+  next_due_at: string;
+  reviewed_at: string;
+}
+
+export interface FlashcardReviewSubmitResponse {
+  card: FlashcardItem;
+  review: FlashcardReviewRecord;
+  deduplicated: boolean;
+}
+
+export interface DailyReviewActivityPoint {
+  date: string;
+  reviews: number;
+}
+
+export interface FlashcardProgressStats {
+  total_decks: number;
+  total_cards: number;
+  due_today: number;
+  reviewed_today: number;
+  total_reviews: number;
+  upcoming_7_days: number;
+  review_activity: DailyReviewActivityPoint[];
+}
+
+export interface FlashcardDeleteResponse {
+  id: string;
+  status: string;
+}

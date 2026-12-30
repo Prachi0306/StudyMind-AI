@@ -2,6 +2,7 @@ import {
   ArrowRight,
   BookOpenCheck,
   FileText,
+  Layers,
   MessageSquareText,
   ShieldCheck,
   Upload,
@@ -22,6 +23,7 @@ import { LoadingState } from '@/components/ui/LoadingState';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { useConversationsQuery } from '@/lib/api/conversations';
 import { useDocumentsQuery } from '@/lib/api/documents';
+import { useFlashcardProgressQuery } from '@/lib/api/flashcards';
 import { useQuizzesQuery } from '@/lib/api/quizzes';
 import { useSystemStatus } from '@/lib/api/system';
 import { useAuth } from '@/lib/auth/useAuth';
@@ -33,6 +35,7 @@ export function DashboardPage() {
   const docsQuery = useDocumentsQuery({ limit: 3 });
   const conversationsQuery = useConversationsQuery({ limit: 3 });
   const quizzesQuery = useQuizzesQuery({ limit: 3 });
+  const flashcardProgressQuery = useFlashcardProgressQuery();
 
   const maxSizeLabel = data ? formatBytes(data.limits.max_upload_bytes) : '10 MB';
   const maxPages = data?.limits.max_pdf_pages ?? 100;
@@ -83,7 +86,7 @@ export function DashboardPage() {
         />
       ) : null}
 
-      <section aria-label="Workspace overview" className="grid gap-4 sm:grid-cols-3">
+      <section aria-label="Workspace overview" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Card>
           <CardHeader className="pb-2">
             <CardDescription>Documents in Library</CardDescription>
@@ -123,6 +126,32 @@ export function DashboardPage() {
             <p className="text-xs text-ink-muted">
               Easy, Medium &amp; Hard grounded MCQ quizzes active.
             </p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-2">
+            <CardDescription>Flashcards Due</CardDescription>
+            <CardTitle className="text-2xl tabular-nums">
+              {flashcardProgressQuery.data?.due_today ?? 0}
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="flex items-center justify-between gap-2">
+            <p className="text-xs text-ink-muted">
+              {flashcardProgressQuery.data?.total_cards ?? 0} total across{' '}
+              {flashcardProgressQuery.data?.total_decks ?? 0} decks.
+            </p>
+            <Link
+              to={
+                (flashcardProgressQuery.data?.due_today ?? 0) > 0
+                  ? '/flashcards/study'
+                  : '/flashcards'
+              }
+              className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-brand-600 hover:text-brand-700"
+            >
+              <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+              Study
+            </Link>
           </CardContent>
         </Card>
       </section>
@@ -331,6 +360,10 @@ export function DashboardPage() {
               </li>
               <li className="flex items-center justify-between">
                 <span>MCQ Quiz engine</span>
+                <Badge variant="success">Active</Badge>
+              </li>
+              <li className="flex items-center justify-between">
+                <span>SM-2 Flashcards</span>
                 <Badge variant="success">Active</Badge>
               </li>
             </ul>

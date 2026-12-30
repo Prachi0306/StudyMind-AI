@@ -7,6 +7,12 @@ from app.models.conversation import (
     MessageCitation,
 )
 from app.models.document import Document, DocumentChunk
+from app.models.flashcard import (
+    Flashcard,
+    FlashcardDeck,
+    FlashcardDeckDocument,
+    FlashcardReview,
+)
 from app.models.job import Job
 from app.models.quiz import (
     Quiz,
@@ -24,6 +30,10 @@ __all__ = [
     "ConversationDocument",
     "Document",
     "DocumentChunk",
+    "Flashcard",
+    "FlashcardDeck",
+    "FlashcardDeckDocument",
+    "FlashcardReview",
     "Job",
     "Message",
     "MessageCitation",
