@@ -100,6 +100,8 @@ class BackgroundJobWorker:
             )
             if job.type == "ingest":
                 await service.process_ingest_job(job)
+            elif job.type == "reindex":
+                await service.process_reindex_job(job)
             elif job.type == "cleanup":
                 await service.process_cleanup_job(job)
             elif job.type == "quiz":

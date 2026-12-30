@@ -25,6 +25,7 @@ def test_settings(tmp_path: Path) -> Settings:
     if not db_url:
         db_url = f"sqlite:///{(tmp_path / 'test.db').as_posix()}"
     return Settings(
+        _env_file=None,
         environment="test",
         database_url=db_url,
         cors_origins=["http://localhost:5173"],

@@ -1,6 +1,6 @@
 """Add flashcard decks, cards, SM-2 reviews, and durable flashcard job link.
 
-Revision ID: 0005_flashcards_spaced_repetition
+Revision ID: 0005_flashcards_sr
 Revises: 0004_quiz_attempt_lifecycle
 Create Date: 2026-12-30 09:58:00
 """
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from alembic import op
 
 # revision identifiers, used by Alembic.
-revision: str = "0005_flashcards_spaced_repetition"
+revision: str = "0005_flashcards_sr"
 down_revision: str | Sequence[str] | None = "0004_quiz_attempt_lifecycle"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

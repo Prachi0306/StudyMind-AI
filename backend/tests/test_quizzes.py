@@ -2,7 +2,7 @@
 
 import asyncio
 import uuid
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
@@ -407,8 +407,9 @@ def test_malformed_llm_bad_options_fabricated_citation_duplicates_and_failures(
             count: int,
             sources: list[GroundedSourceBlock],
             max_output_tokens: int,
+            exclude_prompts: Sequence[str] | None = None,
         ) -> list[QuizQuestionDraft]:
-            del difficulty, count, sources, max_output_tokens
+            del difficulty, count, sources, max_output_tokens, exclude_prompts
             if isinstance(self._drafts, Exception):
                 raise self._drafts
             return self._drafts
@@ -575,7 +576,7 @@ def test_concurrent_quiz_quota_enforcement_and_idempotency(
 
     app.state.settings = settings.model_copy(update={"daily_quiz_limit": 2})
 
-    def create_q(idx: int) -> int:
+    def create_q(idx: int) -> tuple[int, int]:
         res = client.post(
             "/api/v1/quizzes",
             headers=headers,
@@ -586,11 +587,14 @@ def test_concurrent_quiz_quota_enforcement_and_idempotency(
                 "client_request_id": f"concurrent-q-{idx}",
             },
         )
-        return int(res.status_code)
+        return idx, int(res.status_code)
 
     with ThreadPoolExecutor(max_workers=4) as pool:
-        statuses = sorted(pool.map(create_q, range(4)))
+        outcomes = list(pool.map(create_q, range(4)))
+    statuses = sorted(code for _, code in outcomes)
     assert statuses == [201, 201, 429, 429]
+
+    winner_idx = next(idx for idx, code in outcomes if code == 201)
 
     # Same client_request_id returns existing quiz idempotently even at quota limit
     dup = client.post(
@@ -600,7 +604,7 @@ def test_concurrent_quiz_quota_enforcement_and_idempotency(
             "document_ids": [doc_id],
             "difficulty": "easy",
             "question_count": 1,
-            "client_request_id": "concurrent-q-0",
+            "client_request_id": f"concurrent-q-{winner_idx}",
         },
     )
     assert dup.status_code == 201
@@ -825,3 +829,158 @@ def test_attempt_scoring_attacks_ownership_and_doc_deletion_preservation(
             ).all()
         )
         assert len(doc2_chunks) == 1
+
+
+def test_quiz_generation_multi_batch_shared_keywords_and_bullet_table_pdfs(
+    m5_env: tuple[
+        FastAPI,
+        TestClient,
+        sessionmaker[Session],
+        Settings,
+        DevLocalStorageProvider,
+        DevMemoryVectorStoreProvider,
+        DevDeterministicEmbeddingProvider,
+        DevGroundedLLMProvider,
+    ],
+) -> None:
+    app, client, sf, settings, storage, vectors, embeddings, _ = m5_env
+    headers = _signup_headers(client, "quiz-phase1-fixes@example.edu")
+
+    # 1. Shared-keyword sentences + bullet/pipe-table-only PDF (zero trailing periods)
+    table_pdf = _ingest_pdf(
+        client,
+        headers,
+        sf,
+        settings,
+        storage,
+        vectors,
+        embeddings,
+        filename="syllabus_bullets_table.pdf",
+        pages=[
+            (
+                "• Algorithms sort records using divide and conquer partitioning\n"
+                "• Algorithms balance AVL trees via single and double rotations\n"
+                "• Algorithms find shortest paths with nonnegative edge weights\n"
+                "• Algorithms hash keys into buckets for amortized constant lookup"
+            ),
+            (
+                "Course Code | Credits | Core Topic\n"
+                "CS301 | 4 Credits | Operating systems scheduling queues\n"
+                "CS302 | 3 Credits | Relational database ACID transactions\n"
+                "CS303 | 4 Credits | Computer networks congestion control"
+            ),
+        ],
+    )
+
+    # Multi-batch generation (15 questions with quiz_batch_size=10) across shared-keyword
+    # and bullet/table facts must produce 15 distinct questions without duplicate collapse
+    res = client.post(
+        "/api/v1/quizzes",
+        headers=headers,
+        json={
+            "title": "Table & Multi-Batch Quiz",
+            "document_ids": [table_pdf],
+            "difficulty": "medium",
+            "question_count": 15,
+            "client_request_id": "quiz-multi-batch-15",
+        },
+    )
+    assert res.status_code == 201
+    quiz_id = res.json()["id"]
+    _drain_worker(sf, app.state.settings, storage, vectors, embeddings)
+
+    detail = client.get(f"/api/v1/quizzes/{quiz_id}", headers=headers).json()
+    assert detail["status"] == "ready"
+    assert len(detail["questions"]) == 15
+    prompts = [q["prompt"] for q in detail["questions"]]
+    assert len({p.lower() for p in prompts}) == 15
+
+    # 2. Verify batch runner passes exclude_prompts and does NOT finish early when
+    # round 1 includes duplicate drafts that get filtered out
+    class DupFirstRoundLLM:
+        def __init__(self) -> None:
+            self.seen_excludes: list[list[str]] = []
+            self.calls = 0
+
+        async def generate_grounded_answer(
+            self, *, question: str, sources: list[GroundedSourceBlock], max_output_tokens: int
+        ) -> GroundedAnswerDraft:
+            del question, sources, max_output_tokens
+            return GroundedAnswerDraft(answer="n/a", refused=True, cited_labels=[])
+
+        async def generate_quiz_questions(
+            self,
+            *,
+            difficulty: str,
+            count: int,
+            sources: list[GroundedSourceBlock],
+            max_output_tokens: int,
+            exclude_prompts: Sequence[str] | None = None,
+        ) -> list[QuizQuestionDraft]:
+            del difficulty, count, sources, max_output_tokens
+            self.calls += 1
+            self.seen_excludes.append(list(exclude_prompts or ()))
+            if self.calls == 1:
+                return [
+                    QuizQuestionDraft(
+                        prompt="What does divide and conquer partitioning sort?",
+                        options=["Records", "Sockets", "Interrupts", "Blocks"],
+                        correct_index=0,
+                        explanation="Supported by S1.",
+                        source_labels=["S1"],
+                    ),
+                    QuizQuestionDraft(
+                        prompt="what  does divide and conquer partitioning sort?",
+                        options=["Records", "Threads", "Packets", "Frames"],
+                        correct_index=0,
+                        explanation="Duplicate prompt in round 1.",
+                        source_labels=["S1"],
+                    ),
+                ]
+            return [
+                QuizQuestionDraft(
+                    prompt="How do AVL trees stay balanced across updates?",
+                    options=[
+                        "Single and double rotations",
+                        "Packet fragmentation",
+                        "Busy-wait polling",
+                        "Deadlock detection",
+                    ],
+                    correct_index=0,
+                    explanation="Supported by S1.",
+                    source_labels=["S1"],
+                )
+            ]
+
+        async def generate_flashcards(
+            self,
+            *,
+            count: int,
+            sources: list[GroundedSourceBlock],
+            max_output_tokens: int,
+        ) -> list[FlashcardDraft]:
+            del count, sources, max_output_tokens
+            return []
+
+    dup_llm = DupFirstRoundLLM()
+    res_dup = client.post(
+        "/api/v1/quizzes",
+        headers=headers,
+        json={
+            "document_ids": [table_pdf],
+            "difficulty": "easy",
+            "question_count": 2,
+            "client_request_id": "quiz-batch-exclude-test",
+        },
+    )
+    assert res_dup.status_code == 201
+    dup_quiz_id = res_dup.json()["id"]
+
+    app.state.settings = settings.model_copy(update={"quiz_batch_size": 2})
+    _drain_worker(sf, app.state.settings, storage, vectors, embeddings, llm=dup_llm)
+
+    dup_detail = client.get(f"/api/v1/quizzes/{dup_quiz_id}", headers=headers).json()
+    assert dup_detail["status"] == "ready"
+    assert len(dup_detail["questions"]) == 2
+    assert dup_llm.calls == 2
+    assert dup_llm.seen_excludes[1] == ["What does divide and conquer partitioning sort?"]

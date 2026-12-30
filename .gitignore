@@ -37,6 +37,7 @@ frontend/.env.*
 *.db
 *.sqlite
 *.sqlite3
+.dev_storage/
 
 # OS / Editor
 .DS_Store

@@ -2,7 +2,7 @@
 
 import asyncio
 import uuid
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
@@ -561,8 +561,9 @@ def test_ai_generation_rejects_fabricated_citations_duplicates_and_failures(
             count: int,
             sources: list[GroundedSourceBlock],
             max_output_tokens: int,
+            exclude_prompts: Sequence[str] | None = None,
         ) -> list[QuizQuestionDraft]:
-            del difficulty, count, sources, max_output_tokens
+            del difficulty, count, sources, max_output_tokens, exclude_prompts
             return []
 
         async def generate_flashcards(

@@ -232,6 +232,30 @@ class DocumentService:
         doc = self.get_owned_document_or_404(document_id=document_id, user=user)
         return to_document_response(doc)
 
+    def reindex_document(
+        self, *, document_id: uuid.UUID, user: User
+    ) -> DocumentResponse:
+        """Enqueue durable vector reindexing from persisted PostgreSQL chunks."""
+        doc = self.docs.lock_active_owned_for_update(document_id, user.id)
+        if doc is None:
+            raise NotFoundError("Document not found.")
+        if doc.status != "ready":
+            raise ConflictError("Only ready documents can be reindexed.")
+        if self.jobs.has_active_document_job(document_id):
+            raise ConflictError("Document already has an active indexing job.")
+        if not self.docs.list_chunks(document_id):
+            raise ConflictError("Document has no extracted chunks to reindex.")
+
+        self.jobs.enqueue(
+            job_type="reindex",
+            user_id=user.id,
+            document_id=document_id,
+            max_attempts=self.settings.worker_max_attempts,
+        )
+        self.db.commit()
+        self.db.refresh(doc)
+        return to_document_response(doc)
+
     def delete_document(self, *, document_id: uuid.UUID, user: User) -> None:
         now = datetime.now(UTC)
         deleted = self.docs.mark_deleted_and_purge_chunks(document_id, user.id, now)

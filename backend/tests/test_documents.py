@@ -37,7 +37,12 @@ from app.services.ingestion import IngestionService
 from app.workers.runner import BackgroundJobWorker
 
 
-def _make_pdf_bytes(page_texts: list[str], *, encrypt_password: str | None = None) -> bytes:
+def _make_pdf_bytes(
+    page_texts: list[str],
+    *,
+    encrypt_password: str | None = None,
+    owner_password: str | None = None,
+) -> bytes:
     """Create a real multi-page PDF with Helvetica text streams readable by pypdf."""
     writer = PdfWriter()
     for text in page_texts:
@@ -61,8 +66,10 @@ def _make_pdf_bytes(page_texts: list[str], *, encrypt_password: str | None = Non
             content_ref = writer._add_object(stream)
             page[NameObject("/Contents")] = content_ref
 
-    if encrypt_password:
-        writer.encrypt(encrypt_password)
+    if encrypt_password is not None:
+        writer.encrypt(encrypt_password, owner_password=owner_password)
+    elif owner_password is not None:
+        writer.encrypt("", owner_password=owner_password)
 
     buf = BytesIO()
     writer.write(buf)
@@ -348,6 +355,51 @@ def test_valid_pdf_upload_extraction_chunking_and_vector_verification(
     assert file_res.status_code == 200
     assert file_res.headers["content-type"] == "application/pdf"
     assert file_res.content == pdf_bytes
+
+
+def test_owner_restricted_pdf_with_empty_user_password_succeeds_while_locked_fails(
+    m3_env: tuple[
+        FastAPI,
+        TestClient,
+        sessionmaker[Session],
+        Settings,
+        DevLocalStorageProvider,
+        DevMemoryVectorStoreProvider,
+        DevDeterministicEmbeddingProvider,
+    ],
+) -> None:
+    _, client, session_factory, settings, storage, vectors, embeddings = m3_env
+    headers = _signup_and_headers(client, "owner-restricted@example.edu")
+
+    owner_only_pdf = _make_pdf_bytes(
+        ["Semester transcript course grades and GPA summary."],
+        owner_password="registrar-lock-secret",
+    )
+    up_res = client.post(
+        "/api/v1/documents",
+        headers=headers,
+        files={"file": ("transcript.pdf", owner_only_pdf, "application/pdf")},
+    )
+    assert up_res.status_code == 201
+    doc_id = uuid.UUID(up_res.json()["id"])
+
+    _run_worker_until_idle(session_factory, settings, storage, vectors, embeddings)
+
+    res = client.get(f"/api/v1/documents/{doc_id}", headers=headers)
+    assert res.status_code == 200
+    assert res.json()["status"] == "ready"
+    assert res.json()["failure_code"] is None
+    assert res.json()["page_count"] == 1
+    assert res.json()["chunk_count"] == 1
+
+    with session_factory() as db:
+        chunks = list(
+            db.scalars(
+                select(DocumentChunk).where(DocumentChunk.document_id == doc_id)
+            ).all()
+        )
+        assert len(chunks) == 1
+        assert "Semester transcript" in chunks[0].content
 
 
 @pytest.mark.parametrize(
@@ -1042,3 +1094,238 @@ def test_concurrent_workers_respect_global_ingest_limit_and_backoff_wait(
     d2 = client.get(f"/api/v1/documents/{r2.json()['id']}", headers=headers)
     assert d1.json()["status"] == "ready"
     assert d2.json()["status"] == "ready"
+
+
+def test_durable_reindex_job_verifies_qdrant_ids_and_preserves_chunk_citations(
+    m3_env: tuple[
+        FastAPI,
+        TestClient,
+        sessionmaker[Session],
+        Settings,
+        DevLocalStorageProvider,
+        DevMemoryVectorStoreProvider,
+        DevDeterministicEmbeddingProvider,
+    ],
+) -> None:
+    app, client, session_factory, settings, storage, vectors, embeddings = m3_env
+    headers_a = _signup_and_headers(client, "reindex-owner@example.edu")
+    headers_b = _signup_and_headers(client, "reindex-other@example.edu")
+
+    pdf = _make_pdf_bytes(
+        [
+            "Page one introduces dynamic programming and overlapping subproblems.",
+            "Page two covers memoization tables and optimal substructure.",
+        ]
+    )
+    up_res = client.post(
+        "/api/v1/documents",
+        headers=headers_a,
+        files={"file": ("dp_notes.pdf", pdf, "application/pdf")},
+    )
+    assert up_res.status_code == 201
+    doc_id = uuid.UUID(up_res.json()["id"])
+
+    # Unready/processing doc cannot be reindexed (409); foreign user gets 404
+    assert client.post(f"/api/v1/documents/{doc_id}/reindex", headers=headers_a).status_code == 409
+    assert client.post(f"/api/v1/documents/{doc_id}/reindex", headers=headers_b).status_code == 404
+
+    _run_worker_until_idle(session_factory, settings, storage, vectors, embeddings)
+
+    with session_factory() as db:
+        doc_row = db.get(Document, doc_id)
+        assert doc_row is not None
+        user_id = doc_row.user_id
+        old_version = doc_row.index_version
+        original_chunks = list(
+            db.scalars(
+                select(DocumentChunk)
+                .where(DocumentChunk.document_id == doc_id)
+                .order_by(DocumentChunk.chunk_index.asc())
+            ).all()
+        )
+        original_chunk_ids = [chunk.id for chunk in original_chunks]
+        assert len(original_chunk_ids) == 2
+
+        # Attach a citation pointing at original chunk 0 to prove reindex preserves FKs
+        conv = Conversation(user_id=user_id, title="DP Thread")
+        db.add(conv)
+        db.flush()
+        msg = Message(conversation_id=conv.id, role="assistant", content="Memoization answer")
+        db.add(msg)
+        db.flush()
+        cit = MessageCitation(
+            message_id=msg.id,
+            ordinal=1,
+            document_id=doc_id,
+            source_chunk_id=original_chunks[0].id,
+            page_number=1,
+            snippet="dynamic programming",
+        )
+        db.add(cit)
+        db.commit()
+        cit_id = cit.id
+
+        # Wipe stored PDF file from dev_local storage to prove reindex reads PostgreSQL
+        # DocumentChunk rows without re-reading or re-extracting PDF storage.
+        asyncio.run(storage.delete(doc_row.storage_key))
+
+    # Simulate model/dimension upgrade (64 -> 128) causing index_version mismatch
+    upgraded_settings = settings.model_copy(
+        update={"embedding_dimension": 128, "worker_max_attempts": 1}
+    )
+    upgraded_embeddings = DevDeterministicEmbeddingProvider(dimension=128)
+    upgraded_vectors = DevMemoryVectorStoreProvider()
+    assert upgraded_settings.index_version != old_version
+    app.state.settings = upgraded_settings
+
+    # Cross-user reindex rejected (404); owner queues reindex (200); duplicate active rejected (409)
+    assert client.post(f"/api/v1/documents/{doc_id}/reindex", headers=headers_b).status_code == 404
+    re_res = client.post(f"/api/v1/documents/{doc_id}/reindex", headers=headers_a)
+    assert re_res.status_code == 200
+    assert client.post(f"/api/v1/documents/{doc_id}/reindex", headers=headers_a).status_code == 409
+
+    # First run with a corrupted/partial vector store -> verification MUST block index_version bump!
+    class DroppingVectorStore(DevMemoryVectorStoreProvider):
+        async def scroll_document_points(
+            self, collection_name: str, *, user_id: uuid.UUID, document_id: uuid.UUID
+        ) -> list[VectorPointRecord]:
+            pts = await super().scroll_document_points(
+                collection_name, user_id=user_id, document_id=document_id
+            )
+            return pts[:1]
+
+    partial_worker = BackgroundJobWorker(
+        session_factory=session_factory,
+        settings=upgraded_settings,
+        storage_factory=lambda: storage,
+        vector_factory=lambda: DroppingVectorStore(),
+        embedding_factory=lambda: upgraded_embeddings,
+    )
+    assert asyncio.run(partial_worker.run_once()) is True
+
+    with session_factory() as db:
+        doc_after_mismatch = db.get(Document, doc_id)
+        assert doc_after_mismatch is not None
+        assert doc_after_mismatch.index_version == old_version
+        failed_job = db.scalar(
+            select(Job).where(Job.document_id == doc_id, Job.type == "reindex")
+        )
+        assert failed_job is not None
+        assert failed_job.status == "failed"
+        assert failed_job.last_error == "vector_verification_mismatch"
+
+    # Re-enqueue reindex against healthy Qdrant store (with stale unexpected point pre-seeded)
+    stale_id = uuid.uuid4()
+    asyncio.run(
+        upgraded_vectors.ensure_collection(upgraded_settings.qdrant_collection_name, 128)
+    )
+    asyncio.run(
+        upgraded_vectors.upsert_points(
+            upgraded_settings.qdrant_collection_name,
+            [
+                VectorPointRecord(
+                    point_id=stale_id,
+                    vector=[0.0] * 128,
+                    user_id=user_id,
+                    document_id=doc_id,
+                    page_number=99,
+                    chunk_index=99,
+                )
+            ],
+        )
+    )
+    assert client.post(f"/api/v1/documents/{doc_id}/reindex", headers=headers_a).status_code == 200
+    _run_worker_until_idle(
+        session_factory,
+        upgraded_settings,
+        storage,
+        upgraded_vectors,
+        upgraded_embeddings,
+    )
+
+    with session_factory() as db:
+        reindexed_doc = db.get(Document, doc_id)
+        assert reindexed_doc is not None
+        assert reindexed_doc.status == "ready"
+        assert reindexed_doc.index_version == upgraded_settings.index_version
+        assert reindexed_doc.chunk_count == 2
+        cit_after = db.get(MessageCitation, cit_id)
+        assert cit_after is not None and cit_after.source_chunk_id == original_chunk_ids[0]
+
+    points = asyncio.run(
+        upgraded_vectors.scroll_document_points(
+            upgraded_settings.qdrant_collection_name,
+            user_id=user_id,
+            document_id=doc_id,
+        )
+    )
+    assert {p.point_id for p in points} == set(original_chunk_ids)
+    assert all(p.user_id == user_id and p.document_id == doc_id for p in points)
+    assert {p.page_number for p in points} == {1, 2}
+
+
+def test_delete_during_reindex_cannot_update_index_version_or_leave_vectors(
+    m3_env: tuple[
+        FastAPI,
+        TestClient,
+        sessionmaker[Session],
+        Settings,
+        DevLocalStorageProvider,
+        DevMemoryVectorStoreProvider,
+        DevDeterministicEmbeddingProvider,
+    ],
+) -> None:
+    app, client, session_factory, settings, storage, vectors, embeddings = m3_env
+    headers = _signup_and_headers(client, "del-reindex@example.edu")
+    pdf = _make_pdf_bytes(["Concurrent delete during reindex check."])
+
+    up_res = client.post(
+        "/api/v1/documents",
+        headers=headers,
+        files={"file": ("race_reindex.pdf", pdf, "application/pdf")},
+    )
+    doc_id = uuid.UUID(up_res.json()["id"])
+    _run_worker_until_idle(session_factory, settings, storage, vectors, embeddings)
+
+    upgraded_settings = settings.model_copy(update={"embedding_dimension": 128})
+    upgraded_embeddings = DevDeterministicEmbeddingProvider(dimension=128)
+    app.state.settings = upgraded_settings
+    assert client.post(f"/api/v1/documents/{doc_id}/reindex", headers=headers).status_code == 200
+
+    class DeleteDuringReindexVectorStore(DevMemoryVectorStoreProvider):
+        async def upsert_points(
+            self, collection_name: str, points: list[VectorPointRecord]
+        ) -> None:
+            await super().upsert_points(collection_name, points)
+            assert client.delete(f"/api/v1/documents/{doc_id}", headers=headers).status_code == 200
+
+    racing_vectors = DeleteDuringReindexVectorStore()
+    with session_factory() as db:
+        claimed = JobRepository(db).claim_next_job(lease_seconds=120)
+        assert claimed is not None and claimed.type == "reindex"
+        service = IngestionService(
+            db=db,
+            settings=upgraded_settings,
+            storage=storage,
+            vectors=racing_vectors,
+            embeddings=upgraded_embeddings,
+        )
+        asyncio.run(service.process_reindex_job(claimed))
+
+    with session_factory() as db:
+        row = db.get(Document, doc_id)
+        assert row is not None
+        assert row.deleted_at is not None
+        assert row.index_version != upgraded_settings.index_version
+        uid = row.user_id
+
+    assert (
+        asyncio.run(
+            racing_vectors.scroll_document_points(
+                upgraded_settings.qdrant_collection_name,
+                user_id=uid,
+                document_id=doc_id,
+            )
+        )
+        == []
+    )

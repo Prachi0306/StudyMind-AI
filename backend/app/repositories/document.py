@@ -35,6 +35,20 @@ class DocumentRepository(BaseRepository):
         )
         return self.db.scalar(stmt)
 
+    def lock_active_owned_for_update(
+        self, document_id: uuid.UUID, user_id: uuid.UUID
+    ) -> Document | None:
+        """Lock active owned document row to serialize reindex queueing."""
+        stmt = select(Document).where(
+            Document.id == document_id,
+            Document.user_id == user_id,
+            Document.deleted_at.is_(None),
+        )
+        bind = self.db.get_bind()
+        if bind.dialect.name == "postgresql":
+            stmt = stmt.with_for_update()
+        return self.db.scalar(stmt)
+
     def get_by_id_for_worker(self, document_id: uuid.UUID) -> Document | None:
         return self.db.get(Document, document_id)
 
@@ -100,6 +114,30 @@ class DocumentRepository(BaseRepository):
                 failure_code=None,
                 warning=warning,
                 page_count=page_count,
+                chunk_count=chunk_count,
+                index_version=index_version,
+                updated_at=now,
+            )
+        )
+        result = self.db.execute(stmt.execution_options(synchronize_session=False))
+        return isinstance(result, CursorResult) and result.rowcount == 1
+
+    def finalize_reindex_if_active(
+        self,
+        *,
+        document_id: uuid.UUID,
+        chunk_count: int,
+        index_version: str,
+        now: datetime,
+    ) -> bool:
+        """Update document index_version only after exact Qdrant verification succeeds."""
+        stmt = (
+            update(Document)
+            .where(
+                Document.id == document_id,
+                Document.deleted_at.is_(None),
+            )
+            .values(
                 chunk_count=chunk_count,
                 index_version=index_version,
                 updated_at=now,

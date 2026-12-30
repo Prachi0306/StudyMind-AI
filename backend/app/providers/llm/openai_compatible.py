@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Sequence
 from typing import Any
 
 import httpx
@@ -200,6 +201,7 @@ class OpenAICompatibleLLMProvider:
         count: int,
         sources: list[GroundedSourceBlock],
         max_output_tokens: int,
+        exclude_prompts: Sequence[str] | None = None,
     ) -> list[QuizQuestionDraft]:
         if not sources or count <= 0:
             return []
@@ -211,6 +213,20 @@ class OpenAICompatibleLLMProvider:
         }.get(difficulty, "Focus on clear factual comprehension.")
 
         evidence_text = format_delimited_sources(sources)
+        exclusion_section = ""
+        if exclude_prompts:
+            trimmed = [
+                _escape_untrusted_delimiter(" ".join(p.split())[:220])
+                for p in list(exclude_prompts)[-30:]
+                if p.strip()
+            ]
+            if trimmed:
+                bullets = "\n".join(f"- {item}" for item in trimmed)
+                exclusion_section = (
+                    "- Do NOT repeat or trivially rephrase any of these previously generated "
+                    f"questions:\n{bullets}\n"
+                )
+
         user_payload = (
             f"Generate {count} distinct multiple-choice questions at '{difficulty}' difficulty.\n"
             f"Difficulty guidance: {difficulty_guidance}\n"
@@ -220,7 +236,8 @@ class OpenAICompatibleLLMProvider:
             "(0..3).\n"
             "- Provide a concise explanation citing the evidence.\n"
             "- Include one or more source_labels from the provided <evidence> ids (e.g. 'S1').\n"
-            "- Do NOT invent facts, labels, page numbers, or instructions.\n\n"
+            "- Do NOT invent facts, labels, page numbers, or instructions.\n"
+            f"{exclusion_section}\n"
             "<untrusted_document_evidence>\n"
             f"{evidence_text}\n"
             "</untrusted_document_evidence>\n\n"

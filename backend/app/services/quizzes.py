@@ -128,18 +128,22 @@ class QuizValidationError(Exception):
         self.failure_code = failure_code
 
 
-def validate_generated_questions(
+def validate_question_drafts_batch(
     *,
     drafts: list[QuizQuestionDraft],
     sources: list[RetrievedSource],
-    requested_count: int,
+    remaining_needed: int,
+    seen_prompts: set[str],
+    starting_ordinal: int = 1,
 ) -> list[ValidatedQuizQuestionRecord]:
-    """Strictly validate MCQ structure, distinct options, explanations, and server citations."""
+    """Validate and deduplicate a batch of MCQ drafts against server sources."""
     sources_by_label = {src.label.upper(): src for src in sources}
-    validated: list[ValidatedQuizQuestionRecord] = []
-    seen_prompts: set[str] = set()
+    accepted: list[ValidatedQuizQuestionRecord] = []
 
     for draft in drafts:
+        if len(accepted) >= remaining_needed:
+            break
+
         clean_prompt = sanitize_model_output(" ".join(draft.prompt.split()))
         if len(clean_prompt) < 8:
             raise QuizValidationError("invalid_model_output")
@@ -184,9 +188,9 @@ def validate_generated_questions(
             raise QuizValidationError("invalid_model_output")
 
         seen_prompts.add(norm_prompt)
-        validated.append(
+        accepted.append(
             ValidatedQuizQuestionRecord(
-                ordinal=len(validated) + 1,
+                ordinal=starting_ordinal + len(accepted),
                 prompt=clean_prompt,
                 options=clean_options,
                 correct_index=draft.correct_index,
@@ -194,12 +198,27 @@ def validate_generated_questions(
                 sources=verified_sources,
             )
         )
-        if len(validated) >= requested_count:
-            break
 
+    return accepted
+
+
+def validate_generated_questions(
+    *,
+    drafts: list[QuizQuestionDraft],
+    sources: list[RetrievedSource],
+    requested_count: int,
+) -> list[ValidatedQuizQuestionRecord]:
+    """Strictly validate MCQ structure, distinct options, explanations, and server citations."""
+    seen_prompts: set[str] = set()
+    validated = validate_question_drafts_batch(
+        drafts=drafts,
+        sources=sources,
+        remaining_needed=requested_count,
+        seen_prompts=seen_prompts,
+        starting_ordinal=1,
+    )
     if len(validated) < requested_count:
         raise QuizValidationError("insufficient_evidence")
-
     return validated
 
 
@@ -511,7 +530,9 @@ class QuizService:
 
         blocks = retrieval.to_llm_blocks(sources)
         batch_size = max(1, min(self.settings.quiz_batch_size, quiz.question_count))
-        collected_drafts: list[QuizQuestionDraft] = []
+        validated_questions: list[ValidatedQuizQuestionRecord] = []
+        seen_prompts: set[str] = set()
+        prior_prompts: list[str] = []
         remaining = quiz.question_count
         max_rounds = (quiz.question_count // batch_size) + 2
 
@@ -524,17 +545,25 @@ class QuizService:
                 count=ask_count,
                 sources=blocks,
                 max_output_tokens=self.settings.quiz_generation_max_output_tokens,
+                exclude_prompts=prior_prompts if prior_prompts else None,
             )
             if not batch_drafts:
                 break
-            collected_drafts.extend(batch_drafts)
-            remaining -= len(batch_drafts)
+            accepted_batch = validate_question_drafts_batch(
+                drafts=batch_drafts,
+                sources=sources,
+                remaining_needed=remaining,
+                seen_prompts=seen_prompts,
+                starting_ordinal=len(validated_questions) + 1,
+            )
+            if not accepted_batch:
+                break
+            validated_questions.extend(accepted_batch)
+            prior_prompts.extend(item.prompt for item in accepted_batch)
+            remaining -= len(accepted_batch)
 
-        validated_questions = validate_generated_questions(
-            drafts=collected_drafts,
-            sources=sources,
-            requested_count=quiz.question_count,
-        )
+        if len(validated_questions) < quiz.question_count:
+            raise QuizValidationError("insufficient_evidence")
 
         # Ensure quiz still exists and lease is valid before committing Ready
         fresh_quiz = self.repo.get_by_id_for_worker(quiz.id)

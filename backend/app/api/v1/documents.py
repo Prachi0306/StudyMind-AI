@@ -169,6 +169,33 @@ def retry_document(
     return doc
 
 
+@router.post("/{document_id}/reindex", response_model=DocumentResponse)
+def reindex_document(
+    document_id: uuid.UUID,
+    request: Request,
+    current_user: CurrentUserDep,
+    db: DbSessionDep,
+    settings: SettingsDep,
+    storage: StorageProviderDep,
+) -> DocumentResponse:
+    """Queue durable vector reindexing from persisted PostgreSQL document chunks."""
+    client_ip = extract_client_ip(request, settings.trusted_proxy_count)
+    enforce_auth_rate_limit(
+        db,
+        scope="documents:reindex",
+        client_ip=f"{current_user.id}:{client_ip}",
+        settings=settings,
+        max_attempts=settings.upload_rate_limit_max_attempts,
+        window_seconds=settings.upload_rate_limit_window_seconds,
+    )
+    doc = DocumentService(db=db, settings=settings, storage=storage).reindex_document(
+        document_id=document_id,
+        user=current_user,
+    )
+    _notify_worker(request)
+    return doc
+
+
 @router.delete("/{document_id}", response_model=DocumentDeleteResponse)
 def delete_document(
     document_id: uuid.UUID,

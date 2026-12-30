@@ -1,5 +1,6 @@
 """Protocol for structured-output LLM providers (M6+ after terms approval)."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -63,6 +64,7 @@ class LLMProvider(Protocol):
         count: int,
         sources: list[GroundedSourceBlock],
         max_output_tokens: int,
+        exclude_prompts: Sequence[str] | None = None,
     ) -> list[QuizQuestionDraft]:
         """Generate validated MCQ questions grounded in delimited source blocks."""
         ...

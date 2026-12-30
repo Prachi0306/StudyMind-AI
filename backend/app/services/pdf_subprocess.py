@@ -45,8 +45,8 @@ def _normalize_page_text(raw_text: str) -> str:
 
 def extract_pdf_file(path: str, *, max_pages: int) -> dict[str, Any]:
     """Parse PDF page-by-page with strict safety bounds."""
-    from pypdf import PdfReader
-    from pypdf.errors import PdfReadError
+    from pypdf import PasswordType, PdfReader
+    from pypdf.errors import FileNotDecryptedError, PdfReadError
 
     try:
         reader = PdfReader(path, strict=False)
@@ -68,6 +68,40 @@ def extract_pdf_file(path: str, *, max_pages: int) -> dict[str, Any]:
         }
 
     if reader.is_encrypted:
+        # Owner-only / permission-restricted PDFs use an empty user open password ("").
+        # Attempt empty-password decryption and reject only if a password is still required
+        # or the encryption scheme cannot be decrypted cleanly.
+        try:
+            decrypt_status = reader.decrypt("")
+        except (FileNotDecryptedError, NotImplementedError):
+            return {
+                "ok": False,
+                "page_count": 0,
+                "pages": [],
+                "failure_code": "encrypted_pdf",
+                "permanent": True,
+            }
+        except (PdfReadError, Exception):
+            return {
+                "ok": False,
+                "page_count": 0,
+                "pages": [],
+                "failure_code": "corrupt_pdf",
+                "permanent": True,
+            }
+
+        if decrypt_status == PasswordType.NOT_DECRYPTED:
+            return {
+                "ok": False,
+                "page_count": 0,
+                "pages": [],
+                "failure_code": "encrypted_pdf",
+                "permanent": True,
+            }
+
+    try:
+        page_count = len(reader.pages)
+    except FileNotDecryptedError:
         return {
             "ok": False,
             "page_count": 0,
@@ -75,9 +109,6 @@ def extract_pdf_file(path: str, *, max_pages: int) -> dict[str, Any]:
             "failure_code": "encrypted_pdf",
             "permanent": True,
         }
-
-    try:
-        page_count = len(reader.pages)
     except Exception:
         return {
             "ok": False,
@@ -107,12 +138,17 @@ def extract_pdf_file(path: str, *, max_pages: int) -> dict[str, Any]:
 
     pages: list[dict[str, Any]] = []
     unreadable_pages = 0
+    encrypted_page_errors = 0
     total_chars = 0
 
     for idx, page in enumerate(reader.pages):
         page_number = idx + 1
         try:
             raw_text = page.extract_text() or ""
+        except FileNotDecryptedError:
+            encrypted_page_errors += 1
+            unreadable_pages += 1
+            continue
         except Exception:
             unreadable_pages += 1
             continue
@@ -134,11 +170,16 @@ def extract_pdf_file(path: str, *, max_pages: int) -> dict[str, Any]:
         pages.append({"page_number": page_number, "text": normalized})
 
     if not pages:
+        failure_code = (
+            "encrypted_pdf"
+            if encrypted_page_errors == page_count
+            else "scanned_or_empty_pdf"
+        )
         return {
             "ok": False,
             "page_count": page_count,
             "pages": [],
-            "failure_code": "scanned_or_empty_pdf",
+            "failure_code": failure_code,
             "permanent": True,
         }
 

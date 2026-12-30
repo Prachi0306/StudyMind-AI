@@ -375,6 +375,7 @@ def test_openai_compatible_llm_provider_quiz_generation_and_validation() -> None
                 count=1,
                 sources=blocks,
                 max_output_tokens=600,
+                exclude_prompts=["What was previously asked?"],
             )
             assert drafts == [
                 QuizQuestionDraft(

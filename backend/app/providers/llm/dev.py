@@ -1,6 +1,7 @@
 """No-op and local development grounded LLM provider adapters."""
 
 import re
+from collections.abc import Sequence
 
 from app.core.config import Settings
 from app.providers.errors import ProviderConfigurationError
@@ -15,6 +16,8 @@ from app.providers.llm.openai_compatible import OpenAICompatibleLLMProvider
 
 _TOKEN_RE = re.compile(r"[a-z0-9]{3,}")
 _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+")
+_BULLET_PREFIX_RE = re.compile(r"^\s*(?:[•●▪▫◦‣\-–—*]|\d+[.)])\s+")
+_PIPE_CELL_RE = re.compile(r"\s*\|\s*")
 _STOPWORDS = frozenset(
     {
         "the",
@@ -80,8 +83,9 @@ class NoopLLMProvider:
         count: int,
         sources: list[GroundedSourceBlock],
         max_output_tokens: int,
+        exclude_prompts: Sequence[str] | None = None,
     ) -> list[QuizQuestionDraft]:
-        del difficulty, count, sources, max_output_tokens
+        del difficulty, count, sources, max_output_tokens, exclude_prompts
         raise ProviderConfigurationError("LLM provider is not configured.")
 
     async def generate_flashcards(
@@ -93,6 +97,72 @@ class NoopLLMProvider:
     ) -> list[FlashcardDraft]:
         del count, sources, max_output_tokens
         raise ProviderConfigurationError("LLM provider is not configured.")
+
+
+def _flush_pending_facts(
+    pending_short: list[str],
+    current_src: GroundedSourceBlock,
+    seen_facts: set[str],
+    facts: list[tuple[GroundedSourceBlock, str]],
+) -> None:
+    if not pending_short:
+        return
+    combined = " — ".join(pending_short).strip()
+    pending_short.clear()
+    norm = combined.lower()
+    if (
+        len(combined) >= 10
+        and len(_TOKEN_RE.findall(norm)) >= 2
+        and not _INJECTION_LINE_RE.search(combined)
+        and norm not in seen_facts
+    ):
+        seen_facts.add(norm)
+        facts.append((current_src, combined))
+
+
+def _extract_grounded_facts(
+    sources: list[GroundedSourceBlock],
+) -> list[tuple[GroundedSourceBlock, str]]:
+    """Extract clean factual units from prose, bulleted slides, or pipe/newline tables."""
+    facts: list[tuple[GroundedSourceBlock, str]] = []
+    seen_facts: set[str] = set()
+
+    for src in sources:
+        pending_short: list[str] = []
+
+        for raw_line in src.content.splitlines():
+            stripped = _BULLET_PREFIX_RE.sub("", raw_line).strip()
+            if not stripped:
+                _flush_pending_facts(pending_short, src, seen_facts, facts)
+                continue
+            if "|" in stripped:
+                stripped = _PIPE_CELL_RE.sub(", ", stripped).strip(" ,")
+            if not stripped or _INJECTION_LINE_RE.search(stripped):
+                continue
+
+            segments = _SENTENCE_RE.split(stripped)
+            for seg in segments:
+                unit = " ".join(seg.split()).strip()
+                if not unit or _INJECTION_LINE_RE.search(unit):
+                    continue
+                is_fact_unit = len(unit) >= 12 or (
+                    len(unit) >= 8 and len(_TOKEN_RE.findall(unit.lower())) >= 2
+                )
+                if not is_fact_unit:
+                    pending_short.append(unit)
+                    if sum(len(item) for item in pending_short) >= 24:
+                        _flush_pending_facts(pending_short, src, seen_facts, facts)
+                    continue
+
+                _flush_pending_facts(pending_short, src, seen_facts, facts)
+                norm = unit.lower()
+                if norm not in seen_facts:
+                    seen_facts.add(norm)
+                    facts.append((src, unit))
+
+        _flush_pending_facts(pending_short, src, seen_facts, facts)
+
+    return facts
 
 
 class DevGroundedLLMProvider:
@@ -189,25 +259,13 @@ class DevGroundedLLMProvider:
         count: int,
         sources: list[GroundedSourceBlock],
         max_output_tokens: int,
+        exclude_prompts: Sequence[str] | None = None,
     ) -> list[QuizQuestionDraft]:
         del max_output_tokens
         if not sources or count <= 0:
             return []
 
-        # Collect factual non-injection sentences along with their originating source block
-        facts: list[tuple[GroundedSourceBlock, str]] = []
-        seen_facts: set[str] = set()
-        for src in sources:
-            for raw_sentence in _SENTENCE_RE.split(src.content):
-                sentence = " ".join(raw_sentence.split()).strip()
-                if len(sentence) < 12 or _INJECTION_LINE_RE.search(sentence):
-                    continue
-                norm = sentence.lower()
-                if norm in seen_facts:
-                    continue
-                seen_facts.add(norm)
-                facts.append((src, sentence))
-
+        facts = _extract_grounded_facts(sources)
         if not facts:
             return []
 
@@ -224,29 +282,54 @@ class DevGroundedLLMProvider:
             "It prevents the underlying mechanism from functioning under normal conditions.",
         ]
 
+        seen_prompts: set[str] = {
+            " ".join(p.split()).strip().lower()
+            for p in (exclude_prompts or ())
+            if p and p.strip()
+        }
+
         drafts: list[QuizQuestionDraft] = []
-        for q_idx in range(count):
-            fact_idx = q_idx % len(facts)
+        cursor_base = len(seen_prompts)
+        step = 0
+        max_steps = max(count * 4, len(facts) * 4)
+
+        while len(drafts) < count and step < max_steps:
+            global_idx = cursor_base + step
+            step += 1
+
+            fact_idx = global_idx % len(facts)
             src, fact = facts[fact_idx]
             other_facts = [
                 other_text for f_idx, (_, other_text) in enumerate(facts) if f_idx != fact_idx
             ]
-            # Extract a non-stopword topic term for variety when multiple questions use a source
             key_terms = [
                 tok
                 for tok in _TOKEN_RE.findall(fact.lower())
                 if tok not in _STOPWORDS
             ]
-            topic_hint = key_terms[0] if key_terms else "this concept"
-            variant_tag = (
-                f" (Focus #{q_idx + 1}: {topic_hint})" if q_idx >= len(facts) else ""
-            )
+            primary_term = key_terms[0] if key_terms else "this concept"
+            secondary_term = key_terms[1] if len(key_terms) > 1 else None
 
-            prompt = f"{prompt_prefix} {topic_hint}{variant_tag}?"
+            candidate_prompt = f"{prompt_prefix} {primary_term}?"
+            if candidate_prompt.lower() in seen_prompts and secondary_term:
+                candidate_prompt = (
+                    f"{prompt_prefix} {primary_term} ({secondary_term}, p. {src.page_number})?"
+                )
+            if candidate_prompt.lower() in seen_prompts:
+                candidate_prompt = (
+                    f"{prompt_prefix} {primary_term} "
+                    f"(Focus #{global_idx + 1}, p. {src.page_number})?"
+                )
+            if candidate_prompt.lower() in seen_prompts:
+                candidate_prompt = (
+                    f"{prompt_prefix} {primary_term} "
+                    f"(Focus #{global_idx + 1}-{step}, p. {src.page_number})?"
+                )
+
             distractors: list[str] = []
             for candidate in other_facts + generic_distractors:
                 cleaned = candidate[:180].rstrip(".") + "."
-                if cleaned != fact and cleaned not in distractors:
+                if cleaned.lower() != fact[:180].strip().lower() and cleaned not in distractors:
                     distractors.append(cleaned)
                 if len(distractors) == 3:
                     break
@@ -254,7 +337,7 @@ class DevGroundedLLMProvider:
             if len(distractors) < 3:
                 return drafts
 
-            correct_pos = q_idx % 4
+            correct_pos = global_idx % 4
             options = distractors[:]
             options.insert(correct_pos, fact[:180])
 
@@ -263,9 +346,10 @@ class DevGroundedLLMProvider:
                 f"The passage in [{src.label} — {doc_prefix}p. {src.page_number}] directly "
                 f'states: "{fact[:160]}"'
             )
+            seen_prompts.add(candidate_prompt.lower())
             drafts.append(
                 QuizQuestionDraft(
-                    prompt=prompt,
+                    prompt=candidate_prompt,
                     options=options,
                     correct_index=correct_pos,
                     explanation=explanation,
@@ -285,23 +369,12 @@ class DevGroundedLLMProvider:
         if not sources or count <= 0:
             return []
 
-        facts: list[tuple[GroundedSourceBlock, str]] = []
-        seen_facts: set[str] = set()
-        for src in sources:
-            for raw_sentence in _SENTENCE_RE.split(src.content):
-                sentence = " ".join(raw_sentence.split()).strip()
-                if len(sentence) < 12 or _INJECTION_LINE_RE.search(sentence):
-                    continue
-                norm = sentence.lower()
-                if norm in seen_facts:
-                    continue
-                seen_facts.add(norm)
-                facts.append((src, sentence))
-
+        facts = _extract_grounded_facts(sources)
         if not facts:
             return []
 
         drafts: list[FlashcardDraft] = []
+        seen_fronts: set[str] = set()
         for idx in range(count):
             src, fact = facts[idx % len(facts)]
             key_terms = [
@@ -315,8 +388,10 @@ class DevGroundedLLMProvider:
                 if src.document_title
                 else ""
             )
-            suffix = f" [Card {idx + 1}]" if idx >= len(facts) else ""
-            front = f"What key fact is explained about {topic_hint}{doc_hint}{suffix}?"
+            front = f"What key fact is explained about {topic_hint}{doc_hint}?"
+            if front.lower() in seen_fronts:
+                front = f"What key fact is explained about {topic_hint}{doc_hint} [Card {idx + 1}]?"
+            seen_fronts.add(front.lower())
             back = fact[:280]
             drafts.append(
                 FlashcardDraft(

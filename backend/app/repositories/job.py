@@ -63,6 +63,24 @@ class JobRepository(BaseRepository):
             return int(result.rowcount or 0)
         return 0
 
+    def has_active_document_job(
+        self,
+        document_id: uuid.UUID,
+        *,
+        job_types: tuple[str, ...] = ("ingest", "reindex"),
+    ) -> bool:
+        """Return True if an active queued/running job exists for the given document."""
+        stmt = (
+            select(Job.id)
+            .where(
+                Job.document_id == document_id,
+                Job.type.in_(job_types),
+                Job.status.in_(["queued", "running"]),
+            )
+            .limit(1)
+        )
+        return self.db.scalar(stmt) is not None
+
     def has_pending_work(self) -> bool:
         """Return True if any immediately claimable or delayed queued job exists."""
         now = datetime.now(UTC)
